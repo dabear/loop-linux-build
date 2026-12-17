@@ -20,7 +20,7 @@ gha_error() { if [ "${GITHUB_ACTIONS:-}" = true ]; then echo "::error::$*" >&2; 
 
 # What to do when no Xcode is found: for die "$(no_xcode_help)"
 no_xcode_help() {
-  gha_error "No Xcode found for the iOS SDK. Run the workflow \"Get Xcode (one-off)\" or set XCODE_SRC / the XCODE_XIP_URL secret; see docs/GITHUB-ACTIONS.md."
+  gha_error "No Xcode found for the iOS SDK. Run the workflow \"1 · Get Xcode (one time)\" or set XCODE_SRC / the XCODE_XIP_URL secret; see docs/GITHUB-ACTIONS.md."
   cat <<EOF
 no Xcode found (looked in ~/Downloads/Xcode*.xip, ~/xcode/Xcode*.xip and *.app, ~/Xcode*.app, /opt/Xcode*.app).
   The build never signs in to Apple by itself. Get Xcode once, then run this again; any one of:

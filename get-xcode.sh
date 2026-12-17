@@ -14,6 +14,7 @@
 #   XCODE_VERSION           default 27.0, the Xcode that matches the default iOS runtime (RUNTIME_BUILD 24A434)
 #   XCODE_DIR               where Xcode_<version>.xip goes (default ~/xcode, where the build scripts look)
 #   SIM                     the simulator tool to use (default: downloaded to SIM_DIR, ~/sim, as setup-linux.sh does)
+#   LOOP_IMAGE              --docker: a prebuilt image of this project to use instead of building loop-linux-build
 # The password goes to x86Sim in a 0600 temporary file, removed at exit; it is never on a command line or printed.
 # Exits non-zero, with what to do, when the sign-in or the download fails.
 set -euo pipefail
@@ -113,8 +114,18 @@ if [ "$DOCKER" = 1 ]; then
   docker info >/dev/null 2>&1 || die "Docker is not running, or your user may not use it (see build-in-docker.sh)"
   mkdir -p "$XCODE_DIR"
   [ -z "$code" ] || printf '%s\n' "$code" >"$TMP/code"
-  step "Docker image (the first time: a few minutes)"
-  docker build -q --network host -t loop-linux-build "$HERE" >/dev/null
+  IMAGE="${LOOP_IMAGE:-loop-linux-build}"
+  if [ -n "${LOOP_IMAGE:-}" ]; then
+    # A prebuilt image of this project (GitHub Actions pulls it from GitHub Container Registry)
+    step "Docker image: $LOOP_IMAGE (prebuilt)"
+    docker image inspect "$LOOP_IMAGE" >/dev/null 2>&1 || docker pull -q "$LOOP_IMAGE" >/dev/null \
+      || die "could not pull $LOOP_IMAGE; unset LOOP_IMAGE to build the image here"
+  else
+    . "$HERE/safety.sh"
+    check_no_signing_files "$HERE" || exit 1   # this folder is the image's build context
+    step "Docker image (the first time: about 15 minutes; later runs reuse it)"
+    docker build -q --network host -t loop-linux-build "$HERE" >/dev/null
+  fi
   step "get-xcode.sh in the container (XCODE_DIR $XCODE_DIR mounted writable for this run only)"
   CONTAINER="loop-linux-get-xcode-$$"
   tty=(); [ -t 0 ] && [ -t 1 ] && tty=(-it)
@@ -125,7 +136,7 @@ if [ "$DOCKER" = 1 ]; then
     -e HOME=/tmp/home -e XCODE_DIR=/xcode -e APPLE_ID_PASSWORD_FILE=/run/get-xcode/password \
     -e APPLE_2FA_CODE_FILE="${code:+/run/get-xcode/code}" \
     -e APPLE_ID -e XCODE_VERSION -e ACCEPT_APPLE_TERMS -e SIM_VER -e SIM_SHA256 \
-    loop-linux-build ./get-xcode.sh || status=$?
+    "$IMAGE" ./get-xcode.sh || status=$?
   CONTAINER=""
   [ "$status" = 0 ] || exit "$status"   # the container said what went wrong
   xip="$(present_xip)" || die "the container finished but no Xcode_$XCODE_VERSION.xip is in $XCODE_DIR"

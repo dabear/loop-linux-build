@@ -164,7 +164,15 @@ have another uid than the files' owner (on GitHub's runners it does); then `devi
 called by `build-loop.sh` and `sign-loop.sh` before the input checks) copies them with the image's passwordless `sudo`
 into a 0700 temporary folder owned by that user, removed at exit. `SIGNING_DIR` inside this project's folder is refused (it
 would go into the Docker build context and to a server with `build-on-server.sh`); `.dockerignore` and `.gitignore`
-also exclude `*.p12`, `*.mobileprovision`, `cert.password` and `*.ipa`.
+also exclude `*.p12`, `*.p8`, `*.mobileprovision`, `cert.password`, `*.ipa` and `signing`-named folders, the Dockerfile
+copies only the scripts and `tools/`, and `build-in-docker.sh`, `build-on-server.sh` and `get-xcode.sh --docker` refuse
+to start while such files are in the project folder (`safety.sh`, `check_no_signing_files`).
+
+**Loop's tests.** With `LOOP_TESTS=1`, `build-loop.sh` runs Loop's unit tests in a simulated iPhone before the device
+build, and makes no device build when they fail; `SKIP_LOOP_TESTS=1` skips them and says so. This gate is off by
+default (`DEVICE_TESTS_DEFAULT=0` in `build-loop.sh`): x86Sim runs tests only in a booted phone, which build-only
+containers do not have, and Loop's tests have not been run with x86Sim yet. Every device build records in
+`out/loop-tests.txt` and the GitHub summary whether they ran.
 
 **build-on-server.sh** copies `SIGNING_DIR` to `~/.loop-linux-signing` on the server (0700/0600, over SSH) for the
 run and deletes it afterwards, also on failure.
@@ -172,7 +180,8 @@ run and deletes it afterwards, also on failure.
 **GitHub Actions.** Secrets `SIGNING_P12_BASE64`, `SIGNING_P12_PASSWORD`, `SIGNING_PROFILES_TAR_BASE64`, `TEAM_ID`;
 decoded only in the build job into a 0700 folder under `$RUNNER_TEMP` (files 0600), masked, removed in an `always()`
 step, never uploaded. Artifacts of a public repository can be downloaded by anyone with read access, which is everyone:
-the workflow warns, and the docs recommend a private repository for device builds. A secret holds at most 48 KB, so
+the workflow warns at the start, the run summary says so, the artifact's name ends in `-PUBLIC-anyone-can-download`,
+and the docs recommend a private repository for device builds. The workflow has no `pull_request` trigger. A secret holds at most 48 KB, so
 the profiles' tar may be compressed (`tar -xf` detects gzip or xz; xz shrinks six profiles well, as they share Apple's
 certificate chain).
 

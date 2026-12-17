@@ -1,11 +1,23 @@
-name: Build Loop
+name: 2 · Build Loop
 
-# Builds the Loop iOS app (simulator build) on a GitHub-hosted Linux runner with build-in-docker.sh.
-# Read docs/GITHUB-ACTIONS.md first: it covers where Xcode comes from and Apple's license terms.
-# build_target device (opt-in, device_build_ack must be ticked): a signed Loop.ipa for real iPhones, with the secrets
-# SIGNING_P12_BASE64, SIGNING_P12_PASSWORD, SIGNING_PROFILES_TAR_BASE64 and TEAM_ID (docs/GITHUB-ACTIONS.md).
-# Xcode.xip comes from the cache the one-off "Get Xcode (one-off)" workflow fills (key xcode-xip-<xcode_version>), or
-# from the XCODE_XIP_URL secret. This workflow never uses Apple ID secrets and never signs in to Apple.
+# Builds the Loop iOS app on a GitHub-hosted Linux runner with build-in-docker.sh: a simulator build
+# (Loop.app.tar.gz) by default; a signed Loop.ipa for real iPhones only as an explicit opt-in (build_target device and
+# device_build_ack, with the secrets SIGNING_P12_BASE64, SIGNING_P12_PASSWORD, SIGNING_PROFILES_TAR_BASE64, TEAM_ID).
+# Read docs/GITHUB-ACTIONS.md first: Apple's terms, where Xcode comes from, device builds.
+#
+# Three jobs, one after the other:
+#   preflight  seconds: is Xcode.xip in the cache (if not, it stops at once and says to run "1 · Get Xcode (one time)"
+#              again), and the device-build opt-in
+#   image      this project's Docker image in GitHub Container Registry, ghcr.io/<owner>/loop-linux-build:<hash of the
+#              Dockerfile and the scripts it copies>: built and pushed only when that hash is new (about 13 minutes),
+#              otherwise left as it is. The only job with packages: write
+#   build      restores Xcode.xip, pulls the image, builds Loop, writes the run summary, uploads the results (also the
+#              logs of a failed run)
+# Xcode.xip comes from the cache "1 · Get Xcode (one time)" fills (key xcode-xip-<xcode_version>), or from the
+# XCODE_XIP_URL secret. This workflow never uses Apple ID secrets and never signs in to Apple.
+#
+# Never add a pull_request trigger: workflows started by pull requests (also from forks, in a public repository) can
+# read this repository's caches, the cached Xcode.xip included, and the signing secrets must not reach them either.
 
 on:
   workflow_dispatch:
@@ -19,11 +31,11 @@ on:
         type: string
         default: ""
       xcode_version:
-        description: Xcode version in the cache (as given to Get Xcode)
+        description: Xcode version in the cache (as given to "1 · Get Xcode")
         type: string
         default: '27.0'
       build_target:
-        description: "simulator (default), or device: a signed Loop.ipa for real iPhones (docs/GITHUB-ACTIONS.md, signing secrets)"
+        description: "simulator (default), or device: a signed Loop.ipa for real iPhones (docs/GITHUB-ACTIONS.md, signing secrets; use a private repository)"
         type: choice
         options: [simulator, device]
         default: simulator
@@ -31,31 +43,74 @@ on:
         description: "Device builds only: I have read the warning in docs/GITHUB-ACTIONS.md (toolchain not validated by Apple or LoopKit, for an insulin dosing app; not medical advice)"
         type: boolean
         default: false
-  # Weekly build, Mondays 05:00 UTC. Uncomment to enable (scheduled runs use the defaults).
-  # schedule:
-  #   - cron: '0 5 * * 1'
+      loop_tests:
+        description: "Loop's unit tests: off (default), run (in a simulated iPhone; not yet verified with x86Sim, needs about 35 GB more disk), or skip (device builds: said so in the summary)"
+        type: choice
+        options: ['off', 'run', 'skip']
+        default: 'off'
+  schedule:
+    # Every 3 days (days 1, 4, 7, ... of each month) at 05:17 UTC. GitHub deletes a cache entry that has not been used
+    # for 7 days; every build uses (restores) the Xcode.xip entry, so a build every 3 days keeps it, with room for a
+    # scheduled run that GitHub delays or drops. Scheduled runs use the defaults: a simulator build of the LOOP_BRANCH
+    # variable, else dev. (GitHub turns schedules off in a public repository after 60 days without activity in it.)
+    - cron: '17 5 */3 * *'
 
-permissions:
-  contents: read
+# Nothing by default; each job asks for what it needs.
+permissions: {}
 
 concurrency:
   group: build-loop-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  # Precedence: this run's input, then the repository variable (Settings > Secrets and variables > Actions >
+  # Variables), then LoopKit's LoopWorkspace on dev.
+  LOOP_BRANCH: ${{ inputs.branch || vars.LOOP_BRANCH || 'dev' }}
+  LOOP_WORKSPACE: ${{ inputs.loop_workspace || vars.LOOP_WORKSPACE || 'https://github.com/LoopKit/LoopWorkspace.git' }}
+  XCODE_VERSION: ${{ inputs.xcode_version || '27.0' }}
+  BUILD_TARGET: ${{ inputs.build_target || 'simulator' }}
+
 jobs:
-  build:
+  preflight:
+    name: Check Xcode and the inputs
     runs-on: ubuntu-latest
-    timeout-minutes: 240
-    env:
-      # Precedence: this run's input, then the repository variable (Settings > Secrets and variables > Actions >
-      # Variables), then LoopKit's LoopWorkspace on dev.
-      LOOP_BRANCH: ${{ inputs.branch || vars.LOOP_BRANCH || 'dev' }}
-      LOOP_WORKSPACE: ${{ inputs.loop_workspace || vars.LOOP_WORKSPACE || 'https://github.com/LoopKit/LoopWorkspace.git' }}
-      XCODE_VERSION: ${{ inputs.xcode_version || '27.0' }}
-      BUILD_TARGET: ${{ inputs.build_target || 'simulator' }}
+    timeout-minutes: 10
+    permissions:
+      actions: read   # to list this repository's caches (listing does not count as using an entry)
     steps:
+      - name: Is Xcode.xip in the cache?
+        timeout-minutes: 4
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          XCODE_XIP_URL: ${{ secrets.XCODE_XIP_URL }}
+        run: |
+          set -uo pipefail
+          key="xcode-xip-$XCODE_VERSION"
+          # A run can restore entries saved on its own branch or on the default branch
+          default="$(gh api "repos/$REPO" --jq .default_branch 2>/dev/null)" || default=""
+          listed=0 entries=""
+          for i in 1 2 3; do
+            if entries="$(gh api -X GET "repos/$REPO/actions/caches" -f key="$key" -f per_page=100 \
+                           --jq '.actions_caches[] | "\(.key) \(.ref)"')"; then listed=1; break; fi
+            sleep $((i * 10))
+          done
+          found="$(printf '%s\n' "$entries" | awk -v k="$key" -v r1="$GITHUB_REF" -v r2="refs/heads/$default" \
+                   '$1 == k && ($2 == r1 || $2 == r2) { print $2; exit }')"
+          if [ -n "$found" ]; then
+            echo "Xcode.xip $XCODE_VERSION is in the cache (key $key, saved on $found)."
+          elif [ -n "$XCODE_XIP_URL" ]; then
+            echo "No cache entry $key: the build job downloads Xcode.xip from the XCODE_XIP_URL secret."
+          elif [ "$listed" = 0 ]; then
+            echo "::warning::Could not list this repository's caches; the build job checks again after restoring."
+          else
+            echo "::error::No Xcode: the cache has no entry $key and the secret XCODE_XIP_URL is not set. Run the workflow \"1 · Get Xcode (one time)\" again (Actions tab), with xcode_version $XCODE_VERSION, then this one. GitHub deletes cache entries not used for 7 days (this workflow's schedule normally keeps it in use), so after a pause, or when the repository's caches pass 10 GB, run it again. See docs/GITHUB-ACTIONS.md."
+            exit 1
+          fi
+
       - name: Device build opt-in and warning
         if: env.BUILD_TARGET == 'device'
+        timeout-minutes: 2
         env:
           ACK: ${{ inputs.device_build_ack }}
           PRIVATE_REPO: ${{ github.event.repository.private }}
@@ -64,19 +119,76 @@ jobs:
             echo "::error::A device build needs the input device_build_ack ticked, after reading the warning in docs/GITHUB-ACTIONS.md (Signed builds for a real iPhone)."
             exit 1
           fi
-          echo "::warning::DEVICE BUILD of Loop, an automated insulin dosing app, with a toolchain neither Apple nor LoopKit has validated (swift.org's Swift compiler with x86Sim's changes, Linux stand-ins for Xcode's tools). Test it thoroughly before you rely on it. This is not medical advice."
+          echo "::warning::DEVICE BUILD of Loop, an automated insulin dosing app, with a toolchain neither Apple nor LoopKit has validated (swift.org's Swift compiler with x86Sim's changes, Linux stand-ins for Xcode's tools). Test it thoroughly before you rely on it. This is not medical advice; talk to your care team."
           if [ "$PRIVATE_REPO" != true ]; then
             echo "::warning::This repository is public: its artifacts, including the signed Loop.ipa, can be downloaded by anyone. Use a private repository for device builds (docs/GITHUB-ACTIONS.md)."
           fi
 
+  image:
+    name: Docker image (built only when it changed)
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write   # the only job that pushes to GitHub Container Registry
+    outputs:
+      image: ${{ steps.image.outputs.image }}
+      built: ${{ steps.image.outputs.built }}
+    steps:
+      - name: Check out the scripts
+        timeout-minutes: 5
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4, pinned 2026-12-17
+        with:
+          persist-credentials: false
+
+      - name: Use the image in the registry, or build and push it
+        id: image
+        timeout-minutes: 40
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/loop-image.sh ensure
+
+  build:
+    name: Build Loop
+    needs: image
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    permissions:
+      contents: read
+      packages: read   # to pull the image
+    env:
+      LOOP_IMAGE: ${{ needs.image.outputs.image }}
+      IMAGE_BUILT: ${{ needs.image.outputs.built }}
+      LOOP_TESTS: ${{ inputs.loop_tests == 'run' && '1' || '' }}
+      SKIP_LOOP_TESTS: ${{ inputs.loop_tests == 'skip' && '1' || '' }}
+    steps:
+      - name: Start
+        timeout-minutes: 1
+        env:
+          PRIVATE_REPO: ${{ github.event.repository.private }}
+          RUN: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          echo "START=$(date +%s)" >> "$GITHUB_ENV"
+          # The artifact's name says what it is; a device build's in a public repository says that anyone can get it
+          if [ "$BUILD_TARGET" = device ]; then
+            name="loop-linux-build-device-ipa-$RUN"
+            [ "$PRIVATE_REPO" = true ] || name="$name-PUBLIC-anyone-can-download"
+          else
+            name="loop-linux-build-simulator-$RUN"
+          fi
+          echo "ARTIFACT=$name" >> "$GITHUB_ENV"
+
       - name: Restore Xcode.xip from the cache
         id: xcode-cache
+        timeout-minutes: 30
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4, pinned 2026-12-17
         with:
           path: ~/xcode
           key: xcode-xip-${{ env.XCODE_VERSION }}
 
       - name: Check where Xcode comes from
+        timeout-minutes: 10
         env:
           CACHE_HIT: ${{ steps.xcode-cache.outputs.cache-hit }}
           XCODE_XIP_URL: ${{ secrets.XCODE_XIP_URL }}
@@ -88,20 +200,33 @@ jobs:
           if [ -n "$xip" ]; then
             echo "Xcode.xip from the cache (key xcode-xip-$XCODE_VERSION): $xip"
             ls -lh "$xip"
+            # The SHA-256 "1 · Get Xcode" recorded after x86Sim checked Apple's signature (entries made before it did
+            # that have none: they are used as they are)
+            if [ -f ~/xcode/Xcode.xip.sha256 ]; then
+              (cd ~/xcode && sha256sum --check --status Xcode.xip.sha256) \
+                || { echo "::error::Xcode.xip in the cache does not match the SHA-256 recorded when it was downloaded. Delete the cache entry xcode-xip-$XCODE_VERSION (Actions > Caches) and run \"1 · Get Xcode (one time)\" again."; exit 1; }
+              echo "SHA-256 matches the one recorded at download."
+            else
+              echo "No SHA-256 recorded for this cache entry (made by an older version of 1 · Get Xcode): not checked."
+            fi
             echo "XCODE_SRC=$xip" >> "$GITHUB_ENV"
+            echo "XCODE_FROM_WHERE=cache" >> "$GITHUB_ENV"
           elif [ -n "$XCODE_XIP_URL" ]; then
             echo "No Xcode $XCODE_VERSION in the cache: downloading it from the XCODE_XIP_URL secret."
+            echo "XCODE_FROM_WHERE=XCODE_XIP_URL" >> "$GITHUB_ENV"
           else
-            echo "::error::No Xcode: the cache has no entry xcode-xip-$XCODE_VERSION and the secret XCODE_XIP_URL is not set. Run the workflow \"Get Xcode (one-off)\" first (Actions tab), with xcode_version $XCODE_VERSION, then this one again. GitHub removes cache entries not used for 7 days, so after a pause run it again. See docs/GITHUB-ACTIONS.md."
+            echo "::error::No Xcode: the cache has no entry xcode-xip-$XCODE_VERSION and the secret XCODE_XIP_URL is not set. Run the workflow \"1 · Get Xcode (one time)\" again (Actions tab), with xcode_version $XCODE_VERSION, then this one. GitHub deletes cache entries not used for 7 days, so after a pause run it again. See docs/GITHUB-ACTIONS.md."
             exit 1
           fi
 
       - name: Check out the scripts
+        timeout-minutes: 5
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4, pinned 2026-12-17
         with:
           persist-credentials: false
 
       - name: Free disk space
+        timeout-minutes: 15
         run: |
           echo "Before:"; df -h /
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
@@ -111,12 +236,14 @@ jobs:
           sudo apt-get clean
           echo "After:"; df -h /
           avail_gb=$(df --output=avail -BG / | tail -1 | tr -dc '0-9')
-          if [ "$avail_gb" -lt 45 ]; then
-            echo "::warning::Only ${avail_gb} GB free on /; the build needs about 50 GB and may run out of space."
+          need=45; [ "$LOOP_TESTS" = 1 ] && need=80
+          if [ "$avail_gb" -lt "$need" ]; then
+            echo "::warning::Only ${avail_gb} GB free on /; this build needs about $need GB and may run out of space."
           fi
 
       - name: Download Xcode.xip from XCODE_XIP_URL
         if: env.XCODE_SRC == ''
+        timeout-minutes: 60
         env:
           XCODE_XIP_URL: ${{ secrets.XCODE_XIP_URL }}
           XCODE_XIP_SHA256: ${{ secrets.XCODE_XIP_SHA256 }}
@@ -125,8 +252,8 @@ jobs:
           echo "::add-mask::$XCODE_XIP_URL"
           dir="$RUNNER_TEMP/xcode"
           mkdir -p "$dir"
-          # Quiet, and the URL is never printed (curl's error lines do not include it).
-          if ! curl --fail --location --silent --show-error --retry 3 --retry-delay 10 \
+          # Quiet, and the URL is never printed (curl's error lines do not include it). Retries resume (-C -).
+          if ! curl --fail --location --silent --show-error --retry 5 --retry-all-errors --retry-delay 15 -C - \
                  --output "$dir/Xcode.xip" "$XCODE_XIP_URL"; then
             echo "::error::Downloading Xcode.xip failed (the URL may have expired). Check the XCODE_XIP_URL secret."
             exit 1
@@ -141,10 +268,17 @@ jobs:
           fi
           echo "XCODE_SRC=$dir/Xcode.xip" >> "$GITHUB_ENV"
 
+      - name: Pull the Docker image
+        timeout-minutes: 20
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/loop-image.sh pull "$LOOP_IMAGE"
+
       # Device builds only. The secrets are decoded into a 0700 folder of this job (files 0600), which build-in-docker.sh
       # mounts read-only into the container; nothing in it is printed or uploaded, and the step after the build deletes it.
       - name: Decode the signing secrets
         if: env.BUILD_TARGET == 'device'
+        timeout-minutes: 5
         env:
           SIGNING_P12_BASE64: ${{ secrets.SIGNING_P12_BASE64 }}
           SIGNING_P12_PASSWORD: ${{ secrets.SIGNING_P12_PASSWORD }}
@@ -179,6 +313,8 @@ jobs:
           echo "SIGNING_DIR=$dir" >> "$GITHUB_ENV"
 
       - name: Build Loop in Docker
+        id: build
+        timeout-minutes: 240
         env:
           BUILD_ONLY: '1'
           DEVICE_BUILD_ACK: ${{ env.BUILD_TARGET == 'device' && inputs.device_build_ack && '1' || '' }}
@@ -188,20 +324,73 @@ jobs:
 
       - name: Remove the signing files
         if: always() && env.BUILD_TARGET == 'device'
+        timeout-minutes: 2
         run: rm -rf "$RUNNER_TEMP/signing"
 
-      # Artifacts can be downloaded by everyone with read access to the repository: in a public repository, anyone
-      # (the first step warns). The signing files are not in out/ and are never uploaded.
-      - name: Upload build output
-        if: ${{ !cancelled() }}
+      - name: Summary
+        if: always()
+        timeout-minutes: 2
+        env:
+          OUTCOME: ${{ steps.build.outcome }}
+          PRIVATE_REPO: ${{ github.event.repository.private }}
+        run: |
+          cell() { printf '%s' "$1" | sed 's/|/\\|/g'; }   # a value inside a table cell
+          case "$OUTCOME" in
+            success) result="built" ;; failure) result="FAILED (see the logs in the artifact)" ;;
+            cancelled) result="cancelled" ;; *) result="not built (an earlier step failed)" ;;
+          esac
+          ws="$(printf '%s' "$LOOP_WORKSPACE" | sed -E 's#^([A-Za-z][A-Za-z0-9+.-]*://)[^/@]*@#\1#')"
+          commit="$(cat out/revision.txt 2>/dev/null || echo "(not reached)")"
+          tests="$(cat out/loop-tests.txt 2>/dev/null || echo "(not reached)")"
+          image="${LOOP_IMAGE:-(none)}"
+          [ "$IMAGE_BUILT" = true ] && image="$image (built in this run)"
+          {
+            echo "## Loop, $BUILD_TARGET build: $result"
+            echo
+            echo "| | |"
+            echo "|---|---|"
+            echo "| LoopWorkspace | \`$(cell "$ws")\` |"
+            echo "| Branch | \`$(cell "$LOOP_BRANCH")\` |"
+            echo "| Commit | $(cell "$commit") |"
+            echo "| Xcode | $(cell "$XCODE_VERSION") (from ${XCODE_FROM_WHERE:-nowhere}) |"
+            echo "| Docker image | \`$(cell "$image")\` |"
+            echo "| Artifact | \`$ARTIFACT\` (kept 14 days; with SAFETY-NOTICE.txt and the logs) |"
+            echo "| Duration | $(( ($(date +%s) - ${START:-$(date +%s)}) / 60 )) min |"
+            echo "| Loop's unit tests | $(cell "$tests") |"
+            echo
+            echo "> [!WARNING]"
+            if [ -f safety.sh ]; then
+              # shellcheck source=/dev/null
+              . ./safety.sh && printf '> %s\n' "${SAFETY_LINES[@]}"
+            fi
+            if [ "$BUILD_TARGET" = device ]; then
+              echo ">"
+              echo "> Device build: a signed Loop.ipa for real iPhones. Loop is an automated insulin dosing app; a wrong build can dose wrongly."
+              if [ "$PRIVATE_REPO" != true ]; then
+                echo ">"
+                echo "> **This repository is public: anyone can download this run's artifacts, including the signed Loop.ipa.** Use a private repository for device builds (docs/GITHUB-ACTIONS.md)."
+              fi
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat "$GITHUB_STEP_SUMMARY"
+
+      # Uploaded also when the build failed or timed out: the logs. Artifacts can be downloaded by everyone with read
+      # access to the repository; in a public repository that is anyone (the name says so for a device build). The
+      # signing files are not in out/ and are never uploaded.
+      - name: Upload the results and logs
+        if: always()
+        timeout-minutes: 20
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4, pinned 2026-12-17
         with:
-          name: loop-build-${{ github.run_id }}
+          name: ${{ env.ARTIFACT }}
           path: |
             out/Loop.app.tar.gz
             out/Loop.ipa
+            out/SAFETY-NOTICE.txt
             out/build.log
+            out/container.log
             out/revision.txt
-            revision.txt
+            out/loop-tests.txt
+            out/test.log
           if-no-files-found: warn
           retention-days: 14

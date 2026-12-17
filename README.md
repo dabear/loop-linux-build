@@ -28,6 +28,8 @@ A signed `Loop.ipa` for a real iPhone is an advanced, opt-in option: [Signed bui
   - [Get Xcode from Apple (one-off)](#get-xcode-from-apple-one-off)
   - [Settings you can change](#settings-you-can-change)
   - [What each script does](#what-each-script-does)
+  - [Safety note and build details](#safety-note-and-build-details)
+  - [Loop's unit tests (optional)](#loops-unit-tests-optional)
   - [How it works](#how-it-works)
   - [What is verified](#what-is-verified)
   - [Files in this repository](#files-in-this-repository)
@@ -36,8 +38,10 @@ A signed `Loop.ipa` for a real iPhone is an advanced, opt-in option: [Signed bui
 
 ## What you need
 
-- A **Linux computer with Docker**. Docker runs programs in a sealed box (a *container*), so the build changes
-  nothing else on your computer.
+- A **Linux computer with Docker**. Docker runs the build in a *container*, so nothing is installed on your computer
+  itself. The container is not a sealed box, though: it runs with `--privileged` (the simulator tool needs that),
+  which gives the programs in it full control of the computer. It runs only this project's scripts and the tools they
+  download, so use a computer where you are fine with that ([details](#privileged)).
 - About **60 GB** of free disk space.
 - **Xcode**, Apple's developer tool, for its iOS **SDK** (the files an iPhone app is built against). One copy is
   enough, as `Xcode.app` or as the download file `Xcode.xip`.
@@ -54,9 +58,12 @@ A signed `Loop.ipa` for a real iPhone is an advanced, opt-in option: [Signed bui
    ```sh
    curl -fsSL https://raw.githubusercontent.com/dabear/loop-linux-build/main/get.sh | bash
    ```
+   It uses the latest release of these scripts (a tagged version), not whatever changed on the main branch since.
 3. Wait. The first time takes about 35 minutes (measured: 34 on a 4-core server, of which 13 build the Docker image
    from Ubuntu's pinned package snapshot). Later runs reuse all that and take a few minutes.
-4. Find the result in `~/loop-linux-build/out/Loop.app.tar.gz`. That is Loop, built for the simulator.
+4. Find the result in `~/loop-linux-build/out/Loop.app.tar.gz`. That is Loop, built for the simulator. Next to it,
+   `SAFETY-NOTICE.txt` repeats the short note every build prints at its start and end: this toolchain is not validated
+   by Apple or LoopKit, so test the app before you rely on it; this is not medical advice.
 5. On a Mac with Xcode, get this repository (`git clone https://github.com/dabear/loop-linux-build.git`) and copy
    `Loop.app.tar.gz` into it.
 6. On the Mac, run `./run-in-apple-simulator.sh Loop.app.tar.gz`. It sets up a fresh virtual iPhone in Apple's
@@ -104,8 +111,8 @@ The Linux computer with Docker, from [Build Loop](#build-loop), is Option D: [de
 
 ### Option A: on a Mac, in a Linux VM
 
-A *VM* (virtual machine) is a computer simulated inside your computer. This keeps Apple's SDK on Apple hardware
-(see [Apple's terms](#licenses-and-apples-terms)) and needs no Linux computer.
+A *VM* (virtual machine) is a computer simulated inside your computer. This keeps Apple's SDK on Apple hardware (our
+reading of [Apple's terms](#licenses-and-apples-terms); decide for yourself) and needs no Linux computer.
 
 1. **Install Xcode** from the App Store or developer.apple.com, if it is not already there. Open it once.
 2. **Install Homebrew** if you do not have it: <https://brew.sh>.
@@ -193,13 +200,17 @@ ask for your password (for packages) unless it is passwordless; without a termin
 says so. On Debian and Ubuntu the setup switches `/bin/sh` to bash (Loop's build scripts need it), and on Ubuntu 24.04+
 it allows unprivileged user namespaces (the simulator needs them); both without prompts. With `BUILD_ONLY=1` the
 result is `~/loop-build-out/Loop.app.tar.gz`, ready for
-[Apple's Simulator on a Mac](#run-a-linux-build-in-apples-simulator). The Docker route changes none of this.
+[Apple's Simulator on a Mac](#run-a-linux-build-in-apples-simulator). The Docker route changes none of these settings
+on the computer, but its container runs with full access to the computer ([`--privileged`](#privileged)).
 
 ### Option E: with GitHub Actions
 
 A GitHub-hosted Linux machine builds Loop and gives you `Loop.app.tar.gz` as a download. It runs the same
-`build-in-docker.sh`. Read the license caveat first: [docs/GITHUB-ACTIONS.md](docs/GITHUB-ACTIONS.md). Using Apple's
-SDK on GitHub's Linux machines is outside Apple's terms (see [Apple's terms](#licenses-and-apples-terms)).
+`build-in-docker.sh`. Two workflows: **1 · Get Xcode (one time)** puts Xcode.xip in the repository's cache, and
+**2 · Build Loop** builds from it, by hand or every 3 days on its own (which also keeps the cached Xcode from expiring).
+The Docker image is built once and kept in GitHub Container Registry. Read the license caveat first:
+[docs/GITHUB-ACTIONS.md](docs/GITHUB-ACTIONS.md). Using Apple's SDK on GitHub's Linux machines is outside Apple's terms
+(see [Apple's terms](#licenses-and-apples-terms)).
 
 ## The Docker build in detail
 
@@ -220,17 +231,29 @@ Without Xcode the script stops before any download and prints these choices.
 
 What `get.sh` does: it clones this repository into `~/loop-linux-build` and runs `build-in-docker.sh`. That first
 checks that Docker works for your user, the CPU type and the free disk space, and stops with what to do if something
-is missing. Then it builds the image (Ubuntu 26.04 with the packages baked in; a few minutes the first time), runs the
-setup and the Loop build in a container (the first run can take 30 minutes or more), and copies the results to
+is missing. Then it builds the image (Ubuntu 26.04 with the packages baked in; about 13 minutes the first time), runs
+the setup and the Loop build in a container (the first run can take 30 minutes or more), and copies the results to
 `~/loop-linux-build/out/`. Only progress lines are shown; the full log is `out/container.log`. If the build fails, the
-script ends with an error and the last lines of the log; `out/build.log` has the build.
+script ends with an error and the last lines of the log; `out/build.log` has the build. Before building the image it
+checks that no signing files are in the project folder ([why](#signed-builds-for-a-real-iphone)).
+
+`get.sh` checks out the latest release tag of this repository (it says which, and the commit). With no release tagged
+yet it uses the main branch and says so. To choose: `LOOP_LINUX_BUILD_REF=v1.2.0` (a tag), `=main` (the newest
+scripts) or a commit, for example `curl -fsSL …/get.sh | LOOP_LINUX_BUILD_REF=main bash`. It stops if you changed
+files in `~/loop-linux-build`.
 
 If Docker is installed but your user may not use it, the script says so: run `sudo usermod -aG docker $USER`, log out
 and in again, and run it again. If Docker is not installed at all, `get.sh` sets up on the computer itself instead
 ([Option C](#option-c-on-a-linux-computer-without-docker)).
 
-**`--privileged`.** The container runs with `--privileged` because the simulator tool uses user namespaces. That gives
-it full access to the computer. Only this project's scripts run in it, and only Xcode is mounted into it (read-only).
+<a id="privileged"></a>**`--privileged`, in plain words.** The container runs with `--privileged` because the simulator tool
+uses user namespaces. A privileged container is not isolated from the computer: what runs in it can do anything root
+can do on the computer (read and change any file, load kernel settings, reach every device), and it shares the
+computer's network (`--network host`). In it run this project's scripts and what they download: x86Sim, Swift and
+Loop's source, each pinned or checked where possible ([pinned versions](docs/VERSIONS.md),
+[provenance check](docs/PROVENANCE.md)). Only Xcode is mounted into it (read-only), plus, for a device build, your
+signing folder (read-only). So treat a build like installing software as root: use a computer you are comfortable
+running it on, or a separate machine or VM. This applies to your main computer just as to a throwaway VM.
 
 **Running it again** updates Loop's source and rebuilds. Downloads and the toolchain stay in the Docker volume
 `loop-linux-home`, so later runs take minutes. To remove everything:
@@ -239,7 +262,10 @@ updating these scripts, removing the volume (`docker volume rm loop-linux-home`)
 
 **In CI** (for example a GitHub-hosted Linux runner) run `XCODE_SRC=/path/to/Xcode.xip ./build-in-docker.sh`: it needs
 no terminal, exits non-zero on failure, and leaves `out/Loop.app.tar.gz` and `out/container.log`. Such runners have
-little free disk, so free space first; the script warns when there is less than about 60 GB.
+little free disk, so free space first; the script warns when there is less than about 60 GB. With
+`LOOP_IMAGE=registry/name:tag` it uses a prebuilt image of this project instead of building one (pulled if needed);
+GitHub Actions does that with the image it keeps in GitHub Container Registry. Such an image must come from the same
+scripts as the checkout. Without `LOOP_IMAGE` nothing changes: the image is built here.
 
 From a Mac, `./build-on-server.sh user@server` does the same on a Linux server and runs the result in the Mac's
 Simulator in one go ([Option B](#option-b-on-a-linux-server-with-docker-run-on-the-mac)).
@@ -359,8 +385,17 @@ gets `--p12-password-file`, openssl `-passin file:`), never printed, and never a
 `docker inspect` would show): Docker mounts `SIGNING_DIR` read-only at `/run/signing`, and the container copies it into
 a private temporary folder if its user may not read the files. `build-on-server.sh` copies the folder to the server's
 `~/.loop-linux-signing` (0700) for the run and deletes it afterwards, also after a failure. `.gitignore` and
-`.dockerignore` exclude `*.p12`, `*.mobileprovision`, `cert.password` and `*.ipa`. `TEAM_ID` and the bundle ID are not
-secret: they are in every signed app.
+`.dockerignore` exclude `*.p12`, `*.p8`, `*.mobileprovision`, `cert.password`, `*.ipa` and folders named `signing`,
+`loop-signing` or `.loop-linux-signing`; and `build-in-docker.sh`, `build-on-server.sh` and `get-xcode.sh --docker`
+refuse to start while any such file or folder is inside this project's folder (outside `out/`), since that folder is
+copied into the Docker image and to build servers. `TEAM_ID` and the bundle ID are not secret: they are in every signed
+app.
+
+**Loop's unit tests and device builds.** With `LOOP_TESTS=1`, Loop's tests must pass before a device build is made
+(`SKIP_LOOP_TESTS=1` skips them, and the output and `out/loop-tests.txt` say so). This gate is **off by default**,
+because the tests need a simulated iPhone that a build-only container does not have, and they have not yet been run
+with x86Sim: see [Loop's unit tests](#loops-unit-tests-optional). Every device build says in its output and in
+`out/loop-tests.txt` whether the tests ran.
 
 | Variable | Default | |
 |---|---|---|
@@ -412,7 +447,8 @@ the file is. Then run the build as usual.
 
 - the password in `APPLE_ID_PASSWORD`, or better in a file only you can read: `APPLE_ID_PASSWORD_FILE=~/apple-pw`
   (`chmod 600` it). The script hands it to x86Sim in a temporary 0600 file and deletes that at the end; the password
-  is never on a command line or in the output.
+  is never on a command line or in the output. (An environment variable can be read by other processes of your own
+  user, and by root, while the script starts; the file avoids that.)
 - a **verification code** in `APPLE_2FA_CODE`, made just before you run it, if Apple would ask for one:
   - iPhone or iPad: **Settings > your name > Sign-In & Security > Two-Factor Authentication > Get Verification Code**
   - Mac: **System Settings > your name > Sign-In & Security > Two-Factor Authentication > Get Verification Code**
@@ -454,6 +490,11 @@ passes the setup and build settings below into the container when they are set.
 | `APPLE_ID`, `APPLE_ID_PASSWORD` or `APPLE_ID_PASSWORD_FILE`, `APPLE_2FA_CODE`, `ACCEPT_APPLE_TERMS` | (none) | get-xcode: see [Get Xcode from Apple](#get-xcode-from-apple-one-off) |
 | `XCODE_VERSION`, `XCODE_DIR` | `27.0`, `~/xcode` | get-xcode: Xcode version to download, and where to |
 | `NATIVE` | `0` | get.sh: `1` sets up on the computer itself even when Docker is installed |
+| `LOOP_LINUX_BUILD_REF` | the latest release tag (main if none) | get.sh: the version of these scripts: a tag, a branch or a commit |
+| `LOOP_IMAGE` | (none: built here) | build-in-docker, get-xcode `--docker`: a prebuilt image of this project to use instead of building one |
+| `LOOP_TESTS`, `SKIP_LOOP_TESTS` | `0`, `0` | setup and build: `1` runs Loop's unit tests in a simulated iPhone; `SKIP_LOOP_TESTS=1` never runs them ([Loop's unit tests](#loops-unit-tests-optional)) |
+| `LOOP_TEST_TARGETS` | `LoopTests LoopKitTests` | build: the test targets to run |
+| `CI_RUN_URL` | the GitHub Actions run, if any | build: the CI run link recorded in the app's build details |
 | `RUNTIME_BUILD` | `24A434` (iOS 27.0) | setup: simulator runtime; match it to your Xcode's iOS version |
 | `SIM_VER` | pinned release | setup: simulator tool version |
 | `SIM_SHA256` | pinned for the default arm64 release | setup: expected SHA-256 of the simulator tool's AppImage |
@@ -503,15 +544,61 @@ Safe to run again: it skips what is already done.
 1. Clones [LoopKit/LoopWorkspace](https://github.com/LoopKit/LoopWorkspace) with its submodules into
    `~/src/LoopWorkspace`, or updates it. Updating replaces files changed there (by the last run's fixes and build);
    to build your own changes, push them to a fork and set `LOOP_WORKSPACE`.
-2. Applies `loop-fixes.sh` to the clone (see [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md#building-loop)).
+2. Applies `loop-fixes.sh` to the clone (see [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md#building-loop)), and
+   writes the [build details](#safety-note-and-build-details) for the app.
 3. Builds the `LoopWorkspace` scheme for the simulator with `x86sim dev build`. The log goes to `build.log`. The
    app's bundle ID is set to `com.linuxbuild.loopkit.Loop`, since there is no Apple team ID to build it from.
-4. Creates a simulated iPhone (`iPhone 17 Pro`) the first time, starts it and waits for its home screen (the first
+4. With `LOOP_TESTS=1`: runs Loop's unit tests ([Loop's unit tests](#loops-unit-tests-optional)).
+5. Creates a simulated iPhone (`iPhone 17 Pro`) the first time, starts it and waits for its home screen (the first
    boot is slow when the screen is drawn on the CPU).
-5. Installs and launches Loop, waits, takes a screenshot and saves Loop's log.
+6. Installs and launches Loop, waits, takes a screenshot and saves Loop's log.
 
-With `BUILD_TARGET=device`, steps 3 to 5 are replaced by a Release build for real iPhones and `sign-loop.sh`, which
-signs it into `Loop.ipa` ([Signed builds for a real iPhone](#signed-builds-for-a-real-iphone)).
+It prints the [safety note](#safety-note-and-build-details) at the start and the end. With `BUILD_TARGET=device`,
+steps 3, 5 and 6 are replaced by a Release build for real iPhones and `sign-loop.sh`, which signs it into `Loop.ipa`
+([Signed builds for a real iPhone](#signed-builds-for-a-real-iphone)); the tests, if asked for, run first.
+
+## Safety note and build details
+
+**The note.** Every build (simulator and device, every route: Docker, server, native, GitHub Actions) prints this at
+its start and end, saves it as `out/SAFETY-NOTICE.txt` next to the results, and GitHub Actions puts it in the run
+summary and the artifact:
+
+> This Loop was built with a toolchain that neither Apple nor LoopKit has validated (x86Sim and Swift on Linux).
+> Test it before you rely on it. This is not medical advice: talk to your care team about any change to your therapy.
+
+Device builds print their longer warning as well. `run-in-apple-simulator.sh` prints the note too, with the app's
+SHA-256, and reminds you that the Simulator runs the app's code as your user.
+
+**Build details in the app.** The app looks exactly like any Loop build: its name, icon and screens are not changed.
+For traceability the build records where it came from in Loop's own build details, the `BuildDetails.plist` that
+Loop's "Capture Build Details" build phase writes into the app:
+
+| Key | Example |
+|---|---|
+| `loop-linux-build-toolchain` | `x86Sim v0.17.0, Swift 6.4.3` |
+| `loop-linux-build-workspace-url`, `-branch`, `-commit` | the LoopWorkspace URL (without any credentials), branch, full commit |
+| `loop-linux-build-date` | `2026-12-17T12:00:00Z` (UTC) |
+| `loop-linux-build-ci-run` | the GitHub Actions run's link, when built there |
+| `com-loopkit-LoopWorkspace-git-branch` (Loop's key) | the branch, which Loop's script leaves empty on the detached checkout |
+| `com-loopkit-Loop-xcode-version` (Loop's key) | the SDK's Xcode build, then `(Linux: x86Sim v0.17.0, Swift 6.4.3)` |
+
+`loop-fixes.sh` adds this to Loop's `capture-build-details.sh`, so it is written during the build, before the app is
+signed. The build prints what ended up in the app; if Loop's script changes so that the hook cannot run, the build says
+so and goes on.
+
+## Loop's unit tests (optional)
+
+`LOOP_TESTS=1` runs Loop's unit tests (`LOOP_TEST_TARGETS`, default `LoopTests LoopKitTests`, both in the
+`LoopWorkspace` scheme) after the build: x86Sim's `xcodebuild test` in a simulated iPhone, as Xcode runs them in
+Apple's Simulator. The result is in `out/loop-tests.txt`, the log in `out/test.log`; failing tests fail the run (the
+simulator app is still in `out/`). For device builds they are the gate described above.
+
+**Off by default, and not verified.** x86Sim runs tests only inside a booted simulated phone. The default Docker build
+and every device build are build-only: they have no iOS runtime and no phone. `LOOP_TESTS=1` therefore also installs
+the iOS runtime (about 8 GB to download, 24 GB unpacked; on GitHub's standard runners that may not fit) and boots a
+phone. Booting a phone in a container, and Loop's tests under x86Sim, have not been tried yet
+([What is verified](#what-is-verified)). Until they have, a build does not run them unless asked, and says so.
+`SKIP_LOOP_TESTS=1` never runs them, also when `LOOP_TESTS=1` is set, and says that in the output and summary.
 
 ## How it works
 
@@ -554,19 +641,27 @@ The `plutil` and `PlistBuddy` stand-ins match Apple's tools on 124 test cases (`
 Signed device builds are tested only with stand-ins so far (`tests/signing-flow.sh`, 45 checks, on a Mac); a real device
 build and signing are not yet verified ([details](#signed-builds-for-a-real-iphone)).
 
+Tested only with stand-ins (`tests/safeguards-flow.sh`, on Linux or a Mac): the safety note, the build details in the
+app (with a minimal copy of Loop's `capture-build-details.sh`), the test step and the device gate, the signing-file
+check, `LOOP_IMAGE`, `get.sh`'s choice of version, the image tag, and the workflows' cache check, artifact names and
+summary. **Not yet verified for real**: the build details in a real Loop build, Loop's unit tests under x86Sim, the
+two GitHub workflows end to end (GitHub Container Registry, the schedule, the cache lifetime), and a tagged release
+for `get.sh` (none exists yet, so it uses main).
+
 ## Files in this repository
 
 | File | What it is |
 |---|---|
-| `get.sh` | On Linux: one-line install; clones or updates this repository, then runs `build-in-docker.sh` (Docker) or `run-on-linux.sh` |
+| `get.sh` | On Linux: one-line install; clones or updates this repository at its latest release, then runs `build-in-docker.sh` (Docker) or `run-on-linux.sh` |
 | `build-in-docker.sh` | On Linux with Docker: setup and build in a container, results in `out/` |
-| `Dockerfile` | Ubuntu 26.04 image with the packages baked in, used by `build-in-docker.sh` |
+| `Dockerfile` | Ubuntu 26.04 image with the packages and the scripts baked in, used by `build-in-docker.sh` |
+| `safety.sh` | The safety note, `SAFETY-NOTICE.txt`, the CI run link, and the check for signing files in this folder |
 | `find-xcode.sh` | Finds Xcode (or copies it from a Mac) and checks CPU, memory and disk, for `build-in-docker.sh` and `run-on-linux.sh` |
 | `get-xcode.sh` | One-off, run by you: downloads `Xcode.xip` from Apple with your Apple ID into `~/xcode` (natively or `--docker`) |
 | `fetch-sim.sh` | Downloads, checks and unpacks the simulator tool; used by `setup-linux.sh` and `get-xcode.sh` |
 | `run-on-linux.sh` | On Linux: finds Xcode, then runs `setup-linux.sh` and `build-loop.sh`, unattended |
 | `setup-linux.sh` | Prepares a Linux machine: packages, the simulator tool, the iOS runtime, Swift, the iOS SDK |
-| `loop-fixes.sh` | Applies small, listed Linux-compatibility fixes to Loop's cloned source (today: one) |
+| `loop-fixes.sh` | Applies small, listed Linux-compatibility fixes to Loop's cloned source (today: one), and the hook that records the build details |
 | `build-loop.sh` | Gets Loop's source, builds it, starts a simulated iPhone, installs and launches Loop, takes a screenshot |
 | `build-on-server.sh` | On a Mac: builds on a Linux server in Docker, downloads the app, runs it in the Mac's Simulator |
 | `device-build.sh` | Device builds: the opt-in, the warning and the signing input checks, for the build scripts |
@@ -578,6 +673,9 @@ build and signing are not yet verified ([details](#signed-builds-for-a-real-ipho
 | `tests/run.sh` | Compares the stand-ins with Apple's real tools (run on a Mac) |
 | `tests/get-xcode-flow.sh` | Tests `get-xcode.sh` and the "no Xcode" stops with stand-ins (no Apple sign-in, no network) |
 | `tests/signing-flow.sh` | Tests device builds and signing with a throwaway certificate and stand-ins (on a Mac; no Apple credentials) |
+| `tests/safeguards-flow.sh` | Tests the safety note, build details, test step, signing-file check, `LOOP_IMAGE`, `get.sh` and the workflows' logic with stand-ins |
+| `.github/workflows/` | **1 · Get Xcode (one time)** and **2 · Build Loop** ([docs/GITHUB-ACTIONS.md](docs/GITHUB-ACTIONS.md)) |
+| `.github/scripts/loop-image.sh` | GitHub Actions: the Docker image in GitHub Container Registry, tagged by a hash of the Dockerfile and the scripts |
 | `docs/` | Troubleshooting, GitHub Actions, build risks, download safety (see below) |
 
 ## Licenses and Apple's terms
@@ -588,9 +686,9 @@ build and signing are not yet verified ([details](#signed-builds-for-a-real-ipho
   included here.
 - **Apple's software** (the iOS SDK inside Xcode and the simulator runtimes) is never included in or redistributed by
   this repository; the scripts download it from Apple or take it from your own Xcode. Apple's Xcode and SDK license
-  allows use on **Apple-branded computers**. Running the SDK on non-Apple hardware is outside those terms; a Linux VM
-  on a Mac (Option A) stays on Apple hardware. Read Apple's license yourself and decide; x86Sim's README says the
-  same.
+  allows use on **Apple-branded computers**. Running the SDK on non-Apple hardware is outside those terms. A Linux VM
+  on a Mac (Option A) stays on Apple hardware, which is our reading, not legal advice. Read Apple's license yourself
+  and decide; x86Sim's README says the same.
 - **Loop** is MIT-licensed (LoopKit). Its source is cloned from LoopKit, not included here.
 
 ## More documents

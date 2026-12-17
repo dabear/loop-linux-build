@@ -13,7 +13,7 @@ Nothing was built. **Unconfirmed** means I could not settle it from the sources 
 - **Frameworks:** LoopKit, LoopKitUI, LoopTestingKit, MockKit, MockKitUI, TrueTime-iOS.
 - **Plugins:** 22 `.loopplugin` bundles (Amplitude, Mixpanel, Nightscout, Glooko, Medtrum, Minimed, Omnipod, Tandem, Eversense, Dana, ShareClient, Loggly, Tidepool, CGMBLEKit G5/G6, G7, LupedSmartwatch, GarminSmartwatch, LibreTransmitter, LibreDemo, LibreLoop, LoopSupport, LoopOnboarding, NightscoutRemoteCGM). Loop's "Install Plugins" phase copies them into `Loop.app/Frameworks`.
 - **Local Swift packages:** `LoopAlgorithm` and `RoundWhiteDiscKit`. The workspace adds them as folder references.
-- **Test targets:** `buildForRunning = NO`, so they are not built.
+- **Test targets:** `buildForRunning = NO`, so they are not built. (`LOOP_TESTS=1` builds and runs `LoopTests` and `LoopKitTests` with `xcodebuild test`; not yet tried, see README "Loop's unit tests".)
 
 ## Blockers table
 

@@ -7,6 +7,7 @@
 #   SIM_DIR       where the simulator tool is unpacked (default ~/sim)
 #   SIM_SHA256    expected SHA-256 of the simulator tool's AppImage (default: pinned for the default arm64 release)
 #   BUILD_ONLY=1  only what building needs: skip the iOS simulator runtime (8 GB) and Apple's simulator parts
+#                 (installed anyway with LOOP_TESTS=1: Loop's tests run in a simulated iPhone)
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 export DEBIAN_FRONTEND=noninteractive   # before any apt-get: no package questions
@@ -21,6 +22,10 @@ RUNTIME_BUILD="${RUNTIME_BUILD:-24A434}"
 [ -n "$SIM_REPO" ] || { echo "unsupported CPU $(uname -m)" >&2; exit 1; }
 
 step() { printf '\n== %s\n' "$*"; }
+# The simulator (iOS runtime, Apple's simulator parts) is needed to run Loop in it, or Loop's tests (LOOP_TESTS=1)
+NEED_SIM=1
+[ "${BUILD_ONLY:-0}" = 1 ] && NEED_SIM=0
+[ "${LOOP_TESTS:-0}" = 1 ] && [ "${SKIP_LOOP_TESTS:-0}" != 1 ] && NEED_SIM=1
 
 step "System packages"
 if command -v dnf >/dev/null; then
@@ -67,7 +72,7 @@ mkdir -p "$HOME/.local/bin"
 install -m 755 "$HERE/tools/plutil" "$HOME/.local/bin/plutil"
 sudo install -D -m 755 "$HERE/tools/PlistBuddy" /usr/libexec/PlistBuddy
 
-if [ "${BUILD_ONLY:-0}" = 1 ]; then
+if [ "$NEED_SIM" = 0 ]; then
   step "iOS runtime: skipped (BUILD_ONLY=1)"
 elif ! "$SIM" runtime list ios --json 2>/dev/null | python3 -c "import json,sys; sys.exit(0 if any(r['build'] == sys.argv[1] and r['downloaded'] for r in json.load(sys.stdin)['runtimes']) else 1)" "$RUNTIME_BUILD"; then
   step "iOS runtime $RUNTIME_BUILD (about 8 GB download, 24 GB unpacked; can take a while)"
@@ -121,7 +126,7 @@ else
 fi
 
 step "Apple's simulator parts and the iOS SDK from $XCODE_SRC"
-[ "${BUILD_ONLY:-0}" = 1 ] || "$SIM" ctl xip applesim "$XCODE_SRC" || echo "applesim: optional, continuing"
+[ "$NEED_SIM" = 0 ] || "$SIM" ctl xip applesim "$XCODE_SRC" || echo "applesim: optional, continuing"
 "$SIM" dev setup || echo "dev setup: exits non-zero until the SDK below is installed, continuing"
 "$SIM" dev setup sdk --xip "$XCODE_SRC"
 
@@ -130,7 +135,7 @@ step "Swift Build (Xcode projects and workspaces need it)"
 
 step "Check"
 # The phone check reports "FAIL Runtimes" without an iOS runtime, which BUILD_ONLY skips on purpose.
-if [ "${BUILD_ONLY:-0}" = 1 ]; then
+if [ "$NEED_SIM" = 0 ]; then
   echo "(build only: no simulator, so only the build tools are checked)"
 else
   "$SIM" check || true

@@ -13,6 +13,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 DEVICE="${DEVICE:-Loop Linux build}"
 OUT="$HERE/out"
 die() { echo "error: $*" >&2; exit 1; }
+. "$HERE/safety.sh"
 
 xcrun --find simctl >/dev/null 2>&1 || die "Xcode (xcrun simctl) not found; install Xcode and open it once"
 [ -x /usr/libexec/PlistBuddy ] || die "/usr/libexec/PlistBuddy not found"
@@ -40,6 +41,10 @@ esac
 BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")"
 EXEC="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")"
 echo "app: $APP ($BUNDLE_ID, executable $EXEC)"
+[ -f "$INPUT" ] && echo "SHA-256 of $(basename "$INPUT"): $(shasum -a 256 "$INPUT" | cut -d' ' -f1)"
+# A simulator app runs as your own user on this Mac: say so before it is installed and launched
+echo "!! The Simulator runs this app's code as your user on this Mac: use only apps you built yourself or trust."
+safety_notice
 
 # Runtime: the newest installed iOS one
 if [ -z "${RUNTIME:-}" ]; then

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # On a Mac: create (once) a Fedora Linux VM with Lima, then run setup-linux.sh and build-loop.sh inside it.
-# Keeping the VM on Apple hardware keeps Apple's SDK on an Apple-branded computer, as its license asks.
+# The VM runs on the Mac, so Apple's SDK stays on an Apple-branded computer; that is our reading of Apple's license,
+# not legal advice: read it and decide for yourself (README, "Licenses and Apple's terms").
 #
 #   VM         Lima instance name (default iossim)
 #   VM_MEMORY  memory for a new VM in GB (default 20, less on a Mac with under 28 GB)

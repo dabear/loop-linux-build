@@ -5,8 +5,13 @@ out/
 **/*.xip
 **/*.app
 **/*.tar.gz
-# Signing files must never go into the image (device builds mount SIGNING_DIR read-only instead)
+# Signing files must never go into the image (device builds mount SIGNING_DIR read-only instead). The Dockerfile copies
+# only the scripts and tools/, and build-in-docker.sh refuses to build while such files are here; this is one more layer.
 **/*.p12
+**/*.p8
 **/*.mobileprovision
 **/cert.password
 **/*.ipa
+**/signing
+**/loop-signing
+**/.loop-linux-signing

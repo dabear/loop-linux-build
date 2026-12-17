@@ -9,6 +9,8 @@
 #              not run here, since Apple's Simulator needs Xcode on this Mac)
 #   LOOP_BRANCH   LoopWorkspace branch or tag (default dev)
 #   NO_SIM=1   stop after downloading the app
+#   LOOP_TESTS, SKIP_LOOP_TESTS, LOOP_TEST_TARGETS  passed on to the build (README, "Loop's unit tests")
+# Refuses to run when signing files are in this folder, which is copied to the server.
 #   BUILD_TARGET=device  a signed out/Loop.ipa for real iPhones (DEVICE_BUILD_ACK=1, SIGNING_DIR, TEAM_ID: README,
 #              "Signed builds for a real iPhone"). SIGNING_DIR is copied to the server's ~/.loop-linux-signing (0700)
 #              for the run only and deleted afterwards, also when the build fails.
@@ -20,8 +22,9 @@ SSH="${SSH:-ssh}"
 BUILD_TARGET="${BUILD_TARGET:-simulator}"
 RESULT=Loop.app.tar.gz
 device_env=""
+. "$HERE/safety.sh"
 case "$BUILD_TARGET" in
-  simulator) ;;
+  simulator) safety_notice ;;
   device)
     . "$HERE/device-build.sh"
     device_check_ack || exit 1
@@ -45,6 +48,14 @@ XCODE_NAME="$(basename "$XCODE_APP")"
 step() { printf '\n== %s\n' "$*"; }
 # shellcheck disable=SC2086 # SSH may hold options ("ssh -S socket"), so it is split into words on purpose
 remote() { $SSH "$HOST" "$@"; }
+
+# This folder is copied to the server: no signing files may be in it (SIGNING_DIR is copied separately, below)
+check_no_signing_files "$HERE" || exit 1
+# Passed on to the build on the server: Loop's tests, and that the safety note is printed here
+tests_env=""
+for v in LOOP_TESTS SKIP_LOOP_TESTS LOOP_TEST_TARGETS; do
+  [ -z "${!v:-}" ] || tests_env="$tests_env$v=$(printf %q "${!v}") "
+done
 
 step "Server"
 remote 'uname -m; docker version --format "docker {{.Server.Version}}"'
@@ -85,14 +96,15 @@ fi
 
 step "Build in Docker on the server (build-in-docker.sh; setup is skipped where already done)"
 status=0
-remote "cd ~/loop-linux-build && ${device_env}LOOP_BRANCH=$(printf %q "$LOOP_BRANCH") LOOP_WORKSPACE=$(printf %q "$LOOP_WORKSPACE") BUILD_ONLY=1 \
+remote "cd ~/loop-linux-build && ${device_env}${tests_env}SAFETY_NOTICE_SHOWN=1 LOOP_BRANCH=$(printf %q "$LOOP_BRANCH") LOOP_WORKSPACE=$(printf %q "$LOOP_WORKSPACE") BUILD_ONLY=1 \
 XCODE_SRC=$xcode_src ./build-in-docker.sh" || status=$?
 
 step "Download the results (also after a failure: the logs)"
 mkdir -p "$HERE/out"
 # Remove the previous run's results first, so a failed run cannot leave an old Loop.app.tar.gz looking current.
 rm -f "$HERE/out/Loop.app.tar.gz" "$HERE/out/Loop.ipa" "$HERE/out/apple-sim-screenshot.png" "$HERE/out/build.log" \
-  "$HERE/out/container.log" "$HERE/out/revision.txt" "$HERE/out/app.log" "$HERE/out/loop-running.png"
+  "$HERE/out/container.log" "$HERE/out/revision.txt" "$HERE/out/app.log" "$HERE/out/loop-running.png" \
+  "$HERE/out/SAFETY-NOTICE.txt" "$HERE/out/loop-tests.txt" "$HERE/out/test.log"
 if ! rsync -a -e "$SSH" "$HOST:loop-linux-build/out/" "$HERE/out/"; then
   echo "could not download the results" >&2
   [ "$status" != 0 ] || status=1
@@ -108,6 +120,8 @@ if [ "$BUILD_TARGET" = device ]; then
   device_warning end
 fi
 
-[ "${NO_SIM:-0}" = 1 ] && exit 0
-step "Run it in Apple's Simulator on this Mac"
-"$HERE/run-in-apple-simulator.sh" "$HERE/out/Loop.app.tar.gz"
+if [ "${NO_SIM:-0}" != 1 ]; then
+  step "Run it in Apple's Simulator on this Mac"
+  SAFETY_NOTICE_SHOWN=1 "$HERE/run-in-apple-simulator.sh" "$HERE/out/Loop.app.tar.gz"
+fi
+[ "$BUILD_TARGET" = device ] || safety_notice

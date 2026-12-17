@@ -16,14 +16,18 @@ Verified together on 2026-12-17: a clean Docker build on Ubuntu 26.04 x86-64, th
 | Xcode (for the iOS SDK) | 27.0 (`27A266a`) | `get-xcode.sh` (`XCODE_VERSION`), workflows |
 | x86Sim's own parts (xtool, its Swift compiler changes, pymobiledevice3, Swift Build) | pinned by x86Sim per release, so fixed by the release above | x86Sim's `tools/dev/pins.toml` |
 | GitHub Actions | `actions/checkout`, `actions/cache`, `actions/upload-artifact` by commit SHA (their v4 on 2026-12-17) | `.github/workflows/*.yml` |
+| Docker image on GitHub Actions | `ghcr.io/<owner>/loop-linux-build:<tag>`, the tag a hash of the `Dockerfile`, `*.sh` and `tools/` (so it follows the pins above) | `.github/scripts/loop-image.sh` |
+| These scripts, through `get.sh` | the latest release tag of this repository (main while there is none), or `LOOP_LINUX_BUILD_REF` | `get.sh` |
 
-**Loop itself** follows `LOOP_BRANCH` (default `dev`), so recurring builds get Loop's latest changes. For an exact
-rebuild, set `LOOP_COMMIT`. Last LoopWorkspace commit verified with these versions: `b5bcc62` ("Update submodules to
+**Loop itself** follows `LOOP_BRANCH` (default `dev`), so recurring builds get Loop's latest changes; the build says so,
+and records the exact commit in `revision.txt` and in the app's build details. For an exact rebuild, set
+`LOOP_COMMIT`. Last LoopWorkspace commit verified with these versions: `b5bcc62` ("Update submodules to
 dev (#626)").
 
 ## Updating a pin
 
-1. Change one pin at a time (the version and its checksum together), never only the version.
+1. Change one pin at a time (the version and its checksum together), never only the version. A new x86Sim or Arm64Sim
+   release is a new trust decision: check its provenance again first (as in [PROVENANCE.md](PROVENANCE.md)).
 2. Get the checksum from the publisher (`SHA256SUMS` of the release, or download the file and `sha256sum` it) and,
    for Swift, check the `.sig` signature swift.org publishes next to each download.
 3. Run a clean build (`docker volume rm loop-linux-home` first) and run the app in Apple's Simulator.

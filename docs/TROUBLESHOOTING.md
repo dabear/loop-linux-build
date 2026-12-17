@@ -28,6 +28,9 @@ Problems met while making this work, what caused them and what the scripts now d
 | `error: your user may not use Docker` | your user is not in the `docker` group | `sudo usermod -aG docker $USER`, log out and in again, run it again |
 | `error: Docker is not running or not reachable` | the Docker service is stopped | `sudo systemctl start docker` (or start Docker Desktop) |
 | A run fails in setup after updating these scripts | leftovers from an older version in the volume | `docker volume rm loop-linux-home` and run again (the setup starts from scratch) |
+| `error: signing files or folders are inside this project's folder` | a `.p12`, `.mobileprovision`, `.ipa`, `cert.password` or a `signing` folder in the folder that is copied into the image and to servers | move them outside it (README, "Signed builds for a real iPhone") |
+| `could not pull …` with `LOOP_IMAGE` set | the image name or tag is wrong, or the registry needs a login (`docker login ghcr.io`) | fix it, or unset `LOOP_IMAGE` to build the image locally |
+| `get.sh`: `could not update ~/loop-linux-build: files were changed there` | you edited the scripts in that clone | `git -C ~/loop-linux-build stash` (or move the folder away) and run again |
 | apt downloads at a few hundred KB/s although the network is fast | IPv6 to Ubuntu's archive much slower than IPv4 on that network (measured: 1.7 vs 36 MB/s) | the Dockerfile and `setup-linux.sh` make apt use IPv4 |
 
 ## Building Loop
@@ -38,6 +41,7 @@ Problems met while making this work, what caused them and what the scripts now d
 | A script phase fails with `shopt: not found`, `Bad substitution` or `pushd: not found` | `/bin/sh` is `dash` (Debian, Ubuntu); Loop's scripts need bash | `setup-linux.sh` switches `/bin/sh` to bash without prompting (debconf) |
 | `plutil: command not found` or `/usr/libexec/PlistBuddy: No such file` | macOS-only tools | installed from `tools/` by `setup-linux.sh` |
 | Build fails in "Capture Build Details": `popd: .: invalid argument` | Loop's `capture-build-details.sh` runs `popd .`; macOS's bash 3.2 ignores the argument, bash 5 rejects it | `loop-fixes.sh` changes it to `popd` (worth fixing in Loop itself) |
+| `no build details from this project in …/BuildDetails.plist` | Loop's "Capture Build Details" did not run the hook `loop-fixes.sh` adds (Loop changed that script, or the phase did not run) | nothing breaks: the app is built as usual, without the `loop-linux-build-*` keys; report it |
 | Bundle ID is `com..loopkit.Loop` | Loop builds it from your Apple team ID, which is empty here | `build-loop.sh` sets `MAIN_APP_BUNDLE_IDENTIFIER=com.linuxbuild.loopkit` |
 | `install`: `Unable to lookup in current state: Shutdown`, or `launch: No such file or directory` | device commands act on the default device unless told otherwise | `build-loop.sh` runs them as `x86sim --phone NAME ...` |
 | Install runs before the phone has booted | `start --wait` can return while the phone is still starting | `build-loop.sh` also runs `wait home` |

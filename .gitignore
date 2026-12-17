@@ -1,7 +1,12 @@
 out/
 *.log
-# signing files and signed apps (README, "Signed builds for a real iPhone"): keep them out of this folder
+# Signing files, signing folders and signed apps (README, "Signed builds for a real iPhone"): keep them outside this
+# folder. The build scripts refuse to run while any are here (safety.sh, check_no_signing_files).
 *.p12
+*.p8
 *.mobileprovision
 cert.password
 *.ipa
+signing/
+loop-signing/
+.loop-linux-signing/

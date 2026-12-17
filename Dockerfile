@@ -17,7 +17,10 @@ RUN echo 'Acquire::ForceIPv4 "true";' > /etc/apt/apt.conf.d/99force-ipv4 \
     libheif-examples libimobiledevice-dev libssl-dev libxml2-16 liblzma-dev zlib1g-dev libcurl4-openssl-dev \
     libsqlite3-dev uuid-dev libncurses-dev usbmuxd libimobiledevice-utils && rm -rf /var/lib/apt/lists/* \
  && useradd -m -s /bin/bash builder && echo 'builder ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/builder
-COPY --chown=builder . /opt/loop-linux-build
+# Only what runs in the container: the scripts and tools/. GitHub Actions tags the image it pushes to GitHub Container
+# Registry with a hash of exactly these files and this Dockerfile (.github/scripts/loop-image.sh): keep them in step.
+COPY --chown=builder *.sh /opt/loop-linux-build/
+COPY --chown=builder tools /opt/loop-linux-build/tools
 USER builder
 WORKDIR /opt/loop-linux-build
 CMD ["./run-on-linux.sh"]
