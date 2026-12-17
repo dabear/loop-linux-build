@@ -6,15 +6,17 @@ name: 2 · Build Loop
 # Read docs/GITHUB-ACTIONS.md first: Apple's terms, where Xcode comes from, device builds.
 #
 # Three jobs, one after the other:
-#   preflight  seconds: is Xcode.xip in the cache (if not, it stops at once and says to run "1 · Get Xcode (one time)"
+#   preflight  seconds: is Xcode in the cache (if not, it stops at once and says to run "1 · Get Xcode (one time)"
 #              again), and the device-build opt-in
 #   image      this project's Docker image in GitHub Container Registry, ghcr.io/<owner>/loop-linux-build:<hash of the
 #              Dockerfile and the scripts it copies>: built and pushed only when that hash is new (about 13 minutes),
 #              otherwise left as it is. The only job with packages: write
-#   build      restores Xcode.xip, pulls the image, builds Loop, writes the run summary, uploads the results (also the
+#   build      restores Xcode, pulls the image, builds Loop, writes the run summary, uploads the results (also the
 #              logs of a failed run)
-# Xcode.xip comes from the cache "1 · Get Xcode (one time)" fills (key xcode-xip-<xcode_version>), or from the
-# XCODE_XIP_URL secret. This workflow never uses Apple ID secrets and never signs in to Apple.
+# Xcode comes from the cache "1 · Get Xcode (one time)" fills, in this order: Xcode.app from GitHub's macOS runner (key
+# xcode-app-<xcode_version>-<build>, checked against its SHA-256 and unpacked here), Xcode.xip from Apple with an Apple
+# ID (key xcode-xip-<xcode_version>), or the XCODE_XIP_URL secret. This workflow never uses Apple ID secrets and never
+# signs in to Apple.
 #
 # Never add a pull_request trigger: workflows started by pull requests (also from forks, in a public repository) can
 # read this repository's caches, the cached Xcode.xip included, and the signing secrets must not reach them either.
@@ -77,8 +79,18 @@ jobs:
     timeout-minutes: 10
     permissions:
       actions: read   # to list this repository's caches (listing does not count as using an entry)
+      contents: read  # to check out the scripts (the table of Xcode builds)
+    outputs:
+      app_key: ${{ steps.xcode.outputs.app_key }}
     steps:
-      - name: Is Xcode.xip in the cache?
+      - name: Check out the scripts
+        timeout-minutes: 5
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4, pinned 2026-12-17
+        with:
+          persist-credentials: false
+
+      - name: Is Xcode in the cache?
+        id: xcode
         timeout-minutes: 4
         env:
           GH_TOKEN: ${{ github.token }}
@@ -86,25 +98,35 @@ jobs:
           XCODE_XIP_URL: ${{ secrets.XCODE_XIP_URL }}
         run: |
           set -uo pipefail
-          key="xcode-xip-$XCODE_VERSION"
+          # Xcode.app from GitHub's macOS runner (only for versions in the table of builds), then Xcode.xip (Apple ID)
+          app_key="$(.github/scripts/xcode-app.sh key "$XCODE_VERSION" 2>/dev/null)" || app_key=""
+          echo "app_key=$app_key" >> "$GITHUB_OUTPUT"
+          xip_key="xcode-xip-$XCODE_VERSION"
           # A run can restore entries saved on its own branch or on the default branch
           default="$(gh api "repos/$REPO" --jq .default_branch 2>/dev/null)" || default=""
-          listed=0 entries=""
-          for i in 1 2 3; do
-            if entries="$(gh api -X GET "repos/$REPO/actions/caches" -f key="$key" -f per_page=100 \
-                           --jq '.actions_caches[] | "\(.key) \(.ref)"')"; then listed=1; break; fi
-            sleep $((i * 10))
+          listed=1 found="" key="" keys=()
+          [ -z "$app_key" ] || keys+=("$app_key")
+          keys+=("$xip_key")
+          for key in "${keys[@]}"; do
+            entries="" ok=0
+            for i in 1 2 3; do
+              if entries="$(gh api -X GET "repos/$REPO/actions/caches" -f key="$key" -f per_page=100 \
+                             --jq '.actions_caches[] | "\(.key) \(.ref)"')"; then ok=1; break; fi
+              sleep $((i * 10))
+            done
+            [ "$ok" = 1 ] || listed=0
+            found="$(printf '%s\n' "$entries" | awk -v k="$key" -v r1="$GITHUB_REF" -v r2="refs/heads/$default" \
+                     '$1 == k && ($2 == r1 || $2 == r2) { print $2; exit }')"
+            [ -z "$found" ] || break
           done
-          found="$(printf '%s\n' "$entries" | awk -v k="$key" -v r1="$GITHUB_REF" -v r2="refs/heads/$default" \
-                   '$1 == k && ($2 == r1 || $2 == r2) { print $2; exit }')"
           if [ -n "$found" ]; then
-            echo "Xcode.xip $XCODE_VERSION is in the cache (key $key, saved on $found)."
+            echo "Xcode $XCODE_VERSION is in the cache (key $key, saved on $found)."
           elif [ -n "$XCODE_XIP_URL" ]; then
-            echo "No cache entry $key: the build job downloads Xcode.xip from the XCODE_XIP_URL secret."
+            echo "No cache entry ${app_key:+$app_key or }$xip_key: the build job downloads Xcode.xip from the XCODE_XIP_URL secret."
           elif [ "$listed" = 0 ]; then
             echo "::warning::Could not list this repository's caches; the build job checks again after restoring."
           else
-            echo "::error::No Xcode: the cache has no entry $key and the secret XCODE_XIP_URL is not set. Run the workflow \"1 · Get Xcode (one time)\" again (Actions tab), with xcode_version $XCODE_VERSION, then this one. GitHub deletes cache entries not used for 7 days (this workflow's schedule normally keeps it in use), so after a pause, or when the repository's caches pass 10 GB, run it again. See docs/GITHUB-ACTIONS.md."
+            echo "::error::No Xcode: the cache has no entry ${app_key:+$app_key or }$xip_key and the secret XCODE_XIP_URL is not set. Run the workflow \"1 · Get Xcode (one time)\" again (Actions tab), with xcode_version $XCODE_VERSION: source github-macos-runner (the default, no Apple ID needed) or apple-id. Then run this one. GitHub deletes cache entries not used for 7 days (this workflow's schedule normally keeps it in use), so after a pause, or when the repository's caches pass 10 GB, run it again. See docs/GITHUB-ACTIONS.md."
             exit 1
           fi
 
@@ -151,7 +173,7 @@ jobs:
 
   build:
     name: Build Loop
-    needs: image
+    needs: [preflight, image]
     runs-on: ubuntu-latest
     timeout-minutes: 300
     permissions:
@@ -179,8 +201,43 @@ jobs:
           fi
           echo "ARTIFACT=$name" >> "$GITHUB_ENV"
 
+      - name: Check out the scripts
+        timeout-minutes: 5
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4, pinned 2026-12-17
+        with:
+          persist-credentials: false
+
+      # Before Xcode is restored: unpacked, Xcode.app needs about 10 GB more than the runner has free at the start.
+      - name: Free disk space
+        timeout-minutes: 15
+        run: |
+          echo "Before:"; df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/powershell \
+            /usr/local/share/chromium /opt/microsoft
+          sudo docker image prune --all --force >/dev/null
+          sudo apt-get clean
+          echo "After:"; df -h /
+          avail_gb=$(df --output=avail -BG / | tail -1 | tr -dc '0-9')
+          need=45; [ "$LOOP_TESTS" = 1 ] && need=80
+          if [ "$avail_gb" -lt "$need" ]; then
+            echo "::warning::Only ${avail_gb} GB free on /; this build needs about $need GB and may run out of space."
+          fi
+
+      # 1. Xcode.app from GitHub's macOS runner (source github-macos-runner, the default of 1 · Get Xcode)
+      - name: Restore Xcode.app from the cache
+        id: app-cache
+        if: needs.preflight.outputs.app_key != ''
+        timeout-minutes: 30
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4, pinned 2026-12-17
+        with:
+          path: ~/xcode-app
+          key: ${{ needs.preflight.outputs.app_key }}
+
+      # 2. Xcode.xip from Apple (source apple-id)
       - name: Restore Xcode.xip from the cache
         id: xcode-cache
+        if: steps.app-cache.outputs.cache-hit != 'true'
         timeout-minutes: 30
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4, pinned 2026-12-17
         with:
@@ -188,12 +245,26 @@ jobs:
           key: xcode-xip-${{ env.XCODE_VERSION }}
 
       - name: Check where Xcode comes from
-        timeout-minutes: 10
+        timeout-minutes: 30
         env:
+          APP_HIT: ${{ steps.app-cache.outputs.cache-hit }}
+          APP_KEY: ${{ needs.preflight.outputs.app_key }}
           CACHE_HIT: ${{ steps.xcode-cache.outputs.cache-hit }}
           XCODE_XIP_URL: ${{ secrets.XCODE_XIP_URL }}
         run: |
+          set -o pipefail
           xip=""
+          if [ "$APP_HIT" = true ]; then
+            echo "Xcode.app from the cache (key $APP_KEY, packed on GitHub's macOS runner)"
+            # Checks the archive against the SHA-256 recorded when it was packed, then unpacks it (the script says what
+            # to do when it does not match)
+            app="$(.github/scripts/xcode-app.sh unpack ~/xcode-app "$RUNNER_TEMP/xcode-app")" || exit 1
+            rm -rf ~/xcode-app   # the archive is not needed any more: frees several GB for the build
+            echo "XCODE_SRC=$app" >> "$GITHUB_ENV"
+            echo "XCODE_FROM_WHERE=cache, Xcode.app from GitHub's macOS runner" >> "$GITHUB_ENV"
+            df -h /
+            exit 0
+          fi
           if [ "$CACHE_HIT" = true ]; then
             for f in ~/xcode/Xcode*.xip; do [ -f "$f" ] && { xip="$f"; break; }; done
           fi
@@ -210,35 +281,13 @@ jobs:
               echo "No SHA-256 recorded for this cache entry (made by an older version of 1 · Get Xcode): not checked."
             fi
             echo "XCODE_SRC=$xip" >> "$GITHUB_ENV"
-            echo "XCODE_FROM_WHERE=cache" >> "$GITHUB_ENV"
+            echo "XCODE_FROM_WHERE=cache, Xcode.xip from Apple" >> "$GITHUB_ENV"
           elif [ -n "$XCODE_XIP_URL" ]; then
             echo "No Xcode $XCODE_VERSION in the cache: downloading it from the XCODE_XIP_URL secret."
             echo "XCODE_FROM_WHERE=XCODE_XIP_URL" >> "$GITHUB_ENV"
           else
-            echo "::error::No Xcode: the cache has no entry xcode-xip-$XCODE_VERSION and the secret XCODE_XIP_URL is not set. Run the workflow \"1 · Get Xcode (one time)\" again (Actions tab), with xcode_version $XCODE_VERSION, then this one. GitHub deletes cache entries not used for 7 days, so after a pause run it again. See docs/GITHUB-ACTIONS.md."
+            echo "::error::No Xcode: the cache has no entry ${APP_KEY:+$APP_KEY or }xcode-xip-$XCODE_VERSION and the secret XCODE_XIP_URL is not set. Run the workflow \"1 · Get Xcode (one time)\" again (Actions tab), with xcode_version $XCODE_VERSION: source github-macos-runner (the default, no Apple ID needed) or apple-id. Then run this one. GitHub deletes cache entries not used for 7 days, so after a pause run it again. See docs/GITHUB-ACTIONS.md."
             exit 1
-          fi
-
-      - name: Check out the scripts
-        timeout-minutes: 5
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4, pinned 2026-12-17
-        with:
-          persist-credentials: false
-
-      - name: Free disk space
-        timeout-minutes: 15
-        run: |
-          echo "Before:"; df -h /
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
-            /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/powershell \
-            /usr/local/share/chromium /opt/microsoft
-          sudo docker image prune --all --force >/dev/null
-          sudo apt-get clean
-          echo "After:"; df -h /
-          avail_gb=$(df --output=avail -BG / | tail -1 | tr -dc '0-9')
-          need=45; [ "$LOOP_TESTS" = 1 ] && need=80
-          if [ "$avail_gb" -lt "$need" ]; then
-            echo "::warning::Only ${avail_gb} GB free on /; this build needs about $need GB and may run out of space."
           fi
 
       - name: Download Xcode.xip from XCODE_XIP_URL

@@ -3,6 +3,13 @@
 The iOS SDK only comes inside Xcode. You can download `Xcode.xip` (the compressed installer, a *xip* file) in any
 browser with a free Apple ID and copy it to the Linux computer. Or let `get-xcode.sh` do it.
 
+**On GitHub Actions you need none of this.** The workflow **1 · Get Xcode (one time)** takes, by default, the Xcode
+that GitHub has installed on its macOS runner (Xcode 27.0, build `27A266a`), checks its build and Apple's signature,
+and keeps it in your repository's cache. No Apple ID. See [GITHUB-ACTIONS.md](GITHUB-ACTIONS.md). Apple's terms
+below still apply: the build uses the SDK on Linux.
+
+An `Xcode.app` works as well as `Xcode.xip` everywhere (`XCODE_SRC=/path/to/Xcode.app`, or in `~/xcode/`).
+
 `get-xcode.sh` downloads `Xcode.xip` from Apple with your Apple ID, using the simulator tool's own Apple sign-in
 (x86Sim), and puts it in `~/xcode`, where the build scripts look. You run it yourself, once; the build never signs in
 to Apple. When the file is already there, it does nothing.

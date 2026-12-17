@@ -298,8 +298,10 @@ check "names: 1 · Get Xcode (one time), 2 · Build Loop" eval 'head -1 "$ROOT/.
 check "Build Loop runs every 3 days" grep -qF "cron: '17 5 */3 * *'" "$ROOT/.github/workflows/build-loop.yml"
 check "every step of both workflows has a timeout" eval '[ "$(grep -cE "^      - (name|uses):" "$ROOT"/.github/workflows/*.yml | awk -F: "{s+=\$2} END {print s}")" = "$(grep -cE "^        timeout-minutes:" "$ROOT"/.github/workflows/*.yml | awk -F: "{s+=\$2} END {print s}")" ]'
 
-# The first step of Build Loop: is Xcode.xip in the cache (gh stand-in)
-step_script build-loop.yml "Is Xcode.xip in the cache?" && cp "$T/step.sh" "$T/cachecheck.sh"
+# The first step of Build Loop: is Xcode in the cache, Xcode.app (macOS runner) or Xcode.xip (gh stand-in). The step
+# runs in the checkout (it calls .github/scripts/xcode-app.sh for the key).
+step_script build-loop.yml "Is Xcode in the cache?" && cp "$T/step.sh" "$T/cachecheck.sh.in"
+{ echo "cd '$ROOT'"; cat "$T/cachecheck.sh.in"; } >"$T/cachecheck.sh"
 cat >"$T/bin/gh" <<'EOF'
 #!/bin/sh
 case "$*" in
@@ -308,17 +310,39 @@ case "$*" in
 esac
 EOF
 chmod 755 "$T/bin/gh"
-CC=(XCODE_VERSION=27.0 GITHUB_REF=refs/heads/main REPO=someone/loop-linux-build GH_TOKEN=x XCODE_XIP_URL=)
+CC=(XCODE_VERSION=27.0 GITHUB_REF=refs/heads/main REPO=someone/loop-linux-build GH_TOKEN=x XCODE_XIP_URL= GITHUB_OUTPUT="$T/cc-out")
 run cache-hit "${CC[@]}" STUB_CACHES="xcode-xip-27.0 refs/heads/main" -- bash -e "$T/cachecheck.sh"
-check "cache entry there: passes" eval '[ "$rc" = 0 ] && has "$T/cache-hit.out" "is in the cache"'
+check "cache entry there: passes" eval '[ "$rc" = 0 ] && has "$T/cache-hit.out" "is in the cache (key xcode-xip-27.0"'
+check "the Xcode.app key goes to the build job" grep -qxF "app_key=xcode-app-27.0-27A266a" "$T/cc-out"
+run cache-app "${CC[@]}" STUB_CACHES="xcode-app-27.0-27A266a refs/heads/main" -- bash -e "$T/cachecheck.sh"
+check "Xcode.app entry (macOS runner) there: passes" eval '[ "$rc" = 0 ] && has "$T/cache-app.out" "is in the cache (key xcode-app-27.0-27A266a"'
+run cache-appbuild "${CC[@]}" STUB_CACHES="xcode-app-27.0-27A999 refs/heads/main" -- bash -e "$T/cachecheck.sh"
+check "Xcode.app entry of another build: not used" eval '[ "$rc" = 1 ]'
+: >"$T/cc-out"
+run cache-unknown "${CC[@]}" XCODE_VERSION=26.4 STUB_CACHES="xcode-xip-26.4 refs/heads/main" -- bash -e "$T/cachecheck.sh"
+check "version not in the table of builds: Xcode.xip still works, no Xcode.app key" eval '[ "$rc" = 0 ] && grep -qxF "app_key=" "$T/cc-out"'
 run cache-miss "${CC[@]}" STUB_CACHES="xcode-xip-27.0.1 refs/heads/main
 xcode-xip-27.0 refs/heads/other-branch" -- bash -e "$T/cachecheck.sh"
 check "no entry with the exact key on this or the default branch: stops at once, says to run 1 · Get Xcode again" eval '[ "$rc" = 1 ] &&
-  has "$T/cache-miss.out" "::error::No Xcode: the cache has no entry xcode-xip-27.0" && has "$T/cache-miss.out" "Run the workflow \"1 · Get Xcode (one time)\" again"'
+  has "$T/cache-miss.out" "::error::No Xcode: the cache has no entry xcode-app-27.0-27A266a or xcode-xip-27.0" && has "$T/cache-miss.out" "Run the workflow \"1 · Get Xcode (one time)\" again"'
+check "no entry: names both sources" eval 'has "$T/cache-miss.out" "source github-macos-runner (the default, no Apple ID needed) or apple-id"'
 run cache-url "${CC[@]}" STUB_CACHES="" XCODE_XIP_URL=https://example.invalid/x -- bash -e "$T/cachecheck.sh"
 check "no entry, but XCODE_XIP_URL: goes on" eval '[ "$rc" = 0 ] && has "$T/cache-url.out" "XCODE_XIP_URL"'
 run cache-api "${CC[@]}" STUB_GH_FAIL=1 -- bash -e "$T/cachecheck.sh"
 check "cache list unavailable: a warning, the build job checks after restoring" eval '[ "$rc" = 0 ] && has "$T/cache-api.out" "::warning::Could not list"'
+
+# Build Loop's build job: Xcode.app from the cache (SHA-256 checked, unpacked, XCODE_SRC set), or the clear stop
+step_script build-loop.yml "Check where Xcode comes from" && { echo "cd '$ROOT'"; cat "$T/step.sh"; } >"$T/where.sh"
+mkdir -p "$T/fakeapp/Xcode_27.app/Contents" "$T/home/xcode-app" "$T/rt"
+printf '<plist><dict><key>ProductBuildVersion</key><string>27A266a</string></dict></plist>\n' >"$T/fakeapp/Xcode_27.app/Contents/version.plist"
+"$ROOT/.github/scripts/xcode-app.sh" pack "$T/fakeapp/Xcode_27.app" "$T/home/xcode-app" 27.0 27A266a >/dev/null 2>&1
+W=(XCODE_VERSION=27.0 APP_KEY=xcode-app-27.0-27A266a RUNNER_TEMP="$T/rt" GITHUB_ENV="$T/where-env" XCODE_XIP_URL=)
+run where-app "${W[@]}" APP_HIT=true -- bash -e "$T/where.sh"
+check "build job: Xcode.app unpacked, XCODE_SRC points to it, the archive removed" eval '[ "$rc" = 0 ] &&
+  grep -qxF "XCODE_SRC=$T/rt/xcode-app/Xcode_27.app" "$T/where-env" && [ -f "$T/rt/xcode-app/Xcode_27.app/Contents/version.plist" ] && [ ! -e "$T/home/xcode-app" ]'
+run where-none "${W[@]}" APP_HIT= CACHE_HIT= -- bash -e "$T/where.sh"
+check "build job: no Xcode anywhere: stops, names both cache keys and both sources" eval '[ "$rc" = 1 ] &&
+  has "$T/where-none.out" "no entry xcode-app-27.0-27A266a or xcode-xip-27.0" && has "$T/where-none.out" "github-macos-runner (the default, no Apple ID needed) or apple-id"'
 
 # The summary of Build Loop
 step_script build-loop.yml "Summary" && cp "$T/step.sh" "$T/summary.sh"

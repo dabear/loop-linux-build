@@ -1,27 +1,36 @@
 name: 1 · Get Xcode (one time)
 
-# Downloads Xcode.xip from Apple with your Apple ID (get-xcode.sh, x86Sim's own sign-in, run directly on the runner) and saves it in this
-# repository's GitHub Actions cache under the key xcode-xip-<xcode_version>, where "2 · Build Loop" finds it. Run it by
-# hand: once, and again only when Build Loop says the cache entry is gone. Read docs/GITHUB-ACTIONS.md first: secrets,
-# two-factor code, and Apple's terms (Apple-branded computers only; a GitHub runner is not one).
+# Puts Xcode in this repository's GitHub Actions cache, where "2 · Build Loop" finds it. Run it by hand: once, and
+# again only when Build Loop says the cache entry is gone. Read docs/GITHUB-ACTIONS.md first (Apple's terms).
 #
-# Three jobs: check (terms, secrets, is it cached already), image (this project's Docker image in GitHub Container
-# Registry, built and pushed only when it changed: the only job with packages: write), get-xcode (the sign-in and the
-# download, with the image pulled). An existing cache entry is never replaced or deleted.
+# Two sources (input "source"):
+#   github-macos-runner (default, no Apple ID)  job from-runner, on GitHub's macOS runner (label xcode-27), which has
+#       Xcode installed: finds the requested version, checks its build against the pinned one, checks Apple's signature
+#       (Gatekeeper and codesign), packs Xcode.app with tar and saves it with a SHA-256 under the key
+#       xcode-app-<xcode_version>-<build> (.github/scripts/xcode-app.sh).
+#   apple-id  downloads Xcode.xip from Apple with your Apple ID (get-xcode.sh, x86Sim's own sign-in, run directly on the
+#       runner) and saves it under the key xcode-xip-<xcode_version>. Two jobs: check (terms, secrets, is it cached
+#       already), get-xcode (the sign-in and the download).
+# An existing cache entry is never replaced or deleted. Never add a pull_request trigger (docs/GITHUB-ACTIONS.md).
 
 on:
   workflow_dispatch:
     inputs:
+      source:
+        description: "Where Xcode comes from: github-macos-runner (GitHub's macOS runner, no Apple ID) or apple-id (Apple's download, with your Apple ID)"
+        type: choice
+        options: [github-macos-runner, apple-id]
+        default: github-macos-runner
       xcode_version:
         description: Xcode version (27.0 matches the default iOS runtime)
         type: string
         default: '27.0'
       two_factor_code:
-        description: Two-factor code made just now on a trusted iPhone, iPad or Mac (valid a few minutes; masked in the log)
+        description: "apple-id only: two-factor code made just now on a trusted iPhone, iPad or Mac (valid a few minutes; masked in the log)"
         type: string
         default: ''
       accept_apple_terms:
-        description: I have read Apple's Xcode and Apple SDKs Agreement and accept it (it allows Apple-branded computers only)
+        description: "I have read Apple's Xcode and Apple SDKs Agreement and accept it (it allows Apple-branded computers only; Build Loop uses the SDK on Linux)"
         type: boolean
         default: false
 
@@ -38,6 +47,7 @@ env:
 jobs:
   check:
     name: Check the terms, the secrets and the cache
+    if: inputs.source == 'apple-id'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -77,7 +87,7 @@ jobs:
   get-xcode:
     name: Get Xcode
     needs: check
-    if: needs.check.outputs.cached != 'true'
+    if: inputs.source == 'apple-id' && needs.check.outputs.cached != 'true'
     # No Docker here: the sign-in only needs the x86Sim program, which runs on this runner directly (glibc 2.39), so
     # Apple asks for the two-factor code within a minute or two of the start, before the code expires.
     runs-on: ubuntu-24.04
@@ -149,6 +159,115 @@ jobs:
         run: |
           {
             echo "Xcode.xip $XCODE_VERSION is in the cache under the key xcode-xip-$XCODE_VERSION. Run \"2 · Build Loop\" with the same xcode_version."
+            echo
+            echo "GitHub deletes cache entries not used for 7 days. Build Loop's schedule (every 3 days) uses it; if Build Loop says it has no Xcode again, run this workflow again."
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+  from-runner:
+    name: Xcode from GitHub's macOS runner
+    if: inputs.source == 'github-macos-runner'
+    # GitHub's macOS 27 image: Xcode 27.0 (27A266a) at /Applications/Xcode_27.app, 27.1 (the default), 27.2 and 27.3.
+    # LoopKit's own LoopWorkspace build uses this label too.
+    runs-on: xcode-27
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - name: Check the terms
+        timeout-minutes: 1
+        env:
+          ACCEPT: ${{ inputs.accept_apple_terms }}
+        run: |
+          if [ "$ACCEPT" != true ]; then
+            echo "::error::Apple's terms are not accepted, so nothing was saved. Xcode and its SDKs are under Apple's Xcode and Apple SDKs Agreement (https://www.apple.com/legal/sla/docs/xcode.pdf), which allows them only on Apple-branded computers. This runner is a Mac, but Build Loop uses the SDK on GitHub's Linux runners, which is outside those terms. If you have read it and accept it, run again with accept_apple_terms ticked. See docs/GITHUB-ACTIONS.md."
+            exit 1
+          fi
+
+      - name: Check out the scripts
+        timeout-minutes: 5
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4, pinned 2026-12-17
+        with:
+          persist-credentials: false
+
+      - name: Pinned build and cache key
+        id: pin
+        timeout-minutes: 1
+        run: |
+          set -euo pipefail
+          build="$(.github/scripts/xcode-app.sh pinned-build "$XCODE_VERSION")"
+          key="$(.github/scripts/xcode-app.sh key "$XCODE_VERSION")"
+          echo "Xcode $XCODE_VERSION: pinned build $build, cache key $key"
+          { echo "build=$build"; echo "key=$key"; } >> "$GITHUB_OUTPUT"
+
+      - name: Already in the cache?
+        id: cached
+        timeout-minutes: 5
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4, pinned 2026-12-17
+        with:
+          path: ~/xcode-app
+          key: ${{ steps.pin.outputs.key }}
+          lookup-only: true
+
+      - name: Nothing to do
+        if: steps.cached.outputs.cache-hit == 'true'
+        timeout-minutes: 1
+        env:
+          KEY: ${{ steps.pin.outputs.key }}
+        run: |
+          echo "Xcode $XCODE_VERSION is in the cache already (key $KEY): nothing to do. Run \"2 · Build Loop\" with the same xcode_version." | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Find Xcode and check its build
+        id: app
+        if: steps.cached.outputs.cache-hit != 'true'
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          ls -ld /Applications/Xcode*.app || true
+          app="$(.github/scripts/xcode-app.sh find "$XCODE_VERSION")"
+          .github/scripts/xcode-app.sh check-build "$app" "$XCODE_VERSION"
+          echo "app=$app" >> "$GITHUB_OUTPUT"
+
+      # Gatekeeper (spctl --assess) and the signature's certificate chain, identifier and team ID (codesign -dvv). Not a
+      # full codesign --verify --deep, which hashes every file of Xcode and takes too long; the log says what was checked.
+      - name: Check that it is Apple's
+        if: steps.cached.outputs.cache-hit != 'true'
+        timeout-minutes: 30
+        env:
+          APP: ${{ steps.app.outputs.app }}
+        run: .github/scripts/xcode-app.sh verify "$APP"
+
+      # All of Xcode.app is kept: x86Sim's SDK setup always needs the iPhoneOS and MacOSX platforms, Loop's watch app
+      # the watchOS ones, and nothing in x86Sim's docs shows the rest is unused (docs/GITHUB-ACTIONS.md).
+      - name: Pack Xcode.app
+        if: steps.cached.outputs.cache-hit != 'true'
+        timeout-minutes: 45
+        env:
+          APP: ${{ steps.app.outputs.app }}
+          BUILD: ${{ steps.pin.outputs.build }}
+        run: |
+          set -euo pipefail
+          echo "Free disk space before:"; df -h "$HOME"
+          # ~/xcode-app is the path the cache saves (Build Loop restores the same path): the archive and its .sha256
+          .github/scripts/xcode-app.sh pack "$APP" ~/xcode-app "$XCODE_VERSION" "$BUILD"
+          ls -l ~/xcode-app
+          echo "Free disk space after:"; df -h "$HOME"
+
+      - name: Save Xcode.app in the cache
+        if: steps.cached.outputs.cache-hit != 'true'
+        timeout-minutes: 45
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4, pinned 2026-12-17
+        with:
+          path: ~/xcode-app
+          key: ${{ steps.pin.outputs.key }}
+
+      - name: Summary
+        if: success() && steps.cached.outputs.cache-hit != 'true'
+        timeout-minutes: 1
+        env:
+          KEY: ${{ steps.pin.outputs.key }}
+        run: |
+          {
+            echo "Xcode $XCODE_VERSION from GitHub's macOS runner is in the cache under the key $KEY ($(du -sh ~/xcode-app | cut -f1)). Run \"2 · Build Loop\" with the same xcode_version."
             echo
             echo "GitHub deletes cache entries not used for 7 days. Build Loop's schedule (every 3 days) uses it; if Build Loop says it has no Xcode again, run this workflow again."
           } | tee -a "$GITHUB_STEP_SUMMARY"
