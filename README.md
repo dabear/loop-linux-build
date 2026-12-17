@@ -14,9 +14,10 @@ Everything is scripted and runs without questions. Pick one:
 
 | You have | Run (on the Mac unless noted) | What happens |
 |---|---|---|
+| **A Linux computer with Docker (recommended)** | `curl -fsSL https://raw.githubusercontent.com/dabear/loop-linux-build/main/get.sh \| bash` (on Linux) | builds Loop in a container: nothing installed on the host, no sudo; the app lands in `out/Loop.app.tar.gz` |
 | A Mac with Xcode | `./run-in-lima.sh` | builds Loop in a Linux VM on the Mac, runs it there |
 | A Mac with Xcode, and a Linux server with Docker | `./build-on-server.sh user@server` | builds Loop on the server in Docker, brings the app back, runs it in the Mac's Simulator on a freshly erased iPhone |
-| A Linux computer | `curl -fsSL https://raw.githubusercontent.com/dabear/loop-linux-build/main/get.sh \| bash` (on Linux) | gets this repository, finds Xcode (or copies it from your Mac with `XCODE_FROM=user@mac`), sets up, builds Loop |
+| A Linux computer without Docker | `curl -fsSL https://raw.githubusercontent.com/dabear/loop-linux-build/main/get.sh \| NATIVE=1 bash` (on Linux) | installs the tools on the host itself, then builds Loop |
 | A Linux-built `Loop.app.tar.gz` | `./run-in-apple-simulator.sh Loop.app.tar.gz` | installs it on a freshly erased iPhone in the Mac's Simulator |
 
 Each command downloads what it needs: the simulator tool, the iOS runtime, Swift and Loop's source. The only thing
@@ -29,9 +30,10 @@ you provide is Xcode, for its iOS SDK (see [What you need](#what-you-need)).
 
 - [How it works](#how-it-works)
 - [What you need](#what-you-need)
-- [Option A: on a Mac, in a Linux VM (easiest)](#option-a-on-a-mac-in-a-linux-vm-easiest)
+- [Option D: on a Linux computer with Docker (recommended)](#option-d-on-a-linux-computer-with-docker-recommended)
+- [Option A: on a Mac, in a Linux VM](#option-a-on-a-mac-in-a-linux-vm)
 - [Option B: on a Linux server with Docker, run on the Mac](#option-b-on-a-linux-server-with-docker-run-on-the-mac)
-- [Option C: on a Linux computer](#option-c-on-a-linux-computer)
+- [Option C: on a Linux computer without Docker](#option-c-on-a-linux-computer-without-docker)
 - [Run a Linux build in Apple's Simulator](#run-a-linux-build-in-apples-simulator)
 - [What each script does](#what-each-script-does)
 - [Settings you can change](#settings-you-can-change)
@@ -69,7 +71,9 @@ This repository adds only what was missing to make that work for Loop:
 | `setup-linux.sh` | Prepares a Linux machine: packages, the simulator tool, the iOS runtime, Swift, the iOS SDK |
 | `loop-fixes.sh` | Applies small, listed Linux-compatibility fixes to Loop's cloned source (today: one) |
 | `build-loop.sh` | Gets Loop's source, builds it, starts a simulated iPhone, installs and launches Loop, takes a screenshot |
-| `get.sh` | On Linux: one-line install; clones or updates this repository and runs `run-on-linux.sh` |
+| `get.sh` | On Linux: one-line install; clones or updates this repository, then runs `build-in-docker.sh` (Docker) or `run-on-linux.sh` |
+| `build-in-docker.sh` | On Linux with Docker: setup and build in a container, results in `out/` |
+| `find-xcode.sh` | Finds Xcode (or copies it from a Mac) for the two scripts above |
 | `run-on-linux.sh` | On Linux: finds or fetches Xcode, then runs `setup-linux.sh` and `build-loop.sh`, unattended |
 | `build-on-server.sh` | On a Mac: builds on a Linux server in Docker, downloads the app, runs it in the Mac's Simulator |
 | `run-in-apple-simulator.sh` | On a Mac: installs a simulator build on a freshly erased iPhone in Apple's Simulator, launches it, takes a screenshot |
@@ -95,7 +99,33 @@ Either point the scripts at an installed `Xcode.app` (Option A does this for you
 Apple ID from <https://developer.apple.com/download/all/?q=Xcode> in any browser and copy it to the Linux machine.
 The iOS simulator runtime itself downloads without an Apple ID.
 
-## Option A: on a Mac, in a Linux VM (easiest)
+## Option D: on a Linux computer with Docker (recommended)
+
+The primary path: everything runs in a container, so nothing is installed on the computer and no `sudo` is needed.
+You need Docker (your user able to run `docker`), about 60 GB of disk, and Xcode for the iOS SDK.
+
+1. **Make Xcode available**, any one of:
+   - put `Xcode.xip` in `~/Downloads` (downloaded with a free Apple ID, see [What you need](#what-you-need));
+   - copy `Xcode.app` to `~/xcode/`;
+   - or let the script copy it from your Mac: add `XCODE_FROM=you@your-mac` to the command below.
+2. **Run it** (one command, no questions):
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/dabear/loop-linux-build/main/get.sh | bash
+   ```
+   `get.sh` clones this repository into `~/loop-linux-build` and runs `build-in-docker.sh`, which builds the image
+   (Ubuntu 24.04 with the packages baked in), runs the setup and the Loop build in a container, and copies the results
+   to `~/loop-linux-build/out/`.
+3. **Use the result:** `out/Loop.app.tar.gz` is a simulator build of Loop. Copy it to a Mac and run
+   `./run-in-apple-simulator.sh Loop.app.tar.gz` there ([details](#run-a-linux-build-in-apples-simulator)).
+
+Running it again updates Loop's source and rebuilds; downloads and the toolchain stay in the Docker volume
+`loop-linux-home`, so later runs take minutes. To remove everything: `docker rm -f loop-linux-build; docker volume rm
+loop-linux-home; docker rmi loop-linux-build`.
+
+From a Mac, `./build-on-server.sh user@server` does the same on a Linux server and runs the result in the Mac's
+Simulator in one go (Option B).
+
+## Option A: on a Mac, in a Linux VM
 
 This keeps Apple's SDK on Apple hardware (see [Apple's terms](#licenses-and-apples-terms)) and needs no Linux
 computer.
@@ -150,12 +180,12 @@ The container keeps its downloads (simulator tool, Swift, SDK, Loop's source, bu
 namespaces; use a server you trust. Note [Apple's terms](#licenses-and-apples-terms): a server that is not a Mac runs
 Apple's SDK outside them.
 
-## Option C: on a Linux computer
+## Option C: on a Linux computer without Docker
 
-One command, run on the Linux computer:
+One command, run on the Linux computer; it installs the tools on the computer itself:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/dabear/loop-linux-build/main/get.sh | bash
+curl -fsSL https://raw.githubusercontent.com/dabear/loop-linux-build/main/get.sh | NATIVE=1 bash
 ```
 
 `get.sh` clones this repository into `~/loop-linux-build` (or updates it) and runs `run-on-linux.sh`, which:
@@ -172,7 +202,7 @@ curl -fsSL https://raw.githubusercontent.com/dabear/loop-linux-build/main/get.sh
 Settings pass through as environment variables, for example:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/dabear/loop-linux-build/main/get.sh | XCODE_FROM=me@my-mac BUILD_ONLY=1 bash
+curl -fsSL https://raw.githubusercontent.com/dabear/loop-linux-build/main/get.sh | NATIVE=1 XCODE_FROM=me@my-mac BUILD_ONLY=1 bash
 ```
 
 `sudo` asks for your password once (for packages) unless it is passwordless. On Debian and Ubuntu the setup switches
