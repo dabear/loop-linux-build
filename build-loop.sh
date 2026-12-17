@@ -18,7 +18,8 @@ PHONE="${PHONE:-loop}"
 MODEL="${MODEL:-iPhone 17 Pro}"
 OUT="${OUT:-$HOME/loop-build-out}"
 # Build settings passed to the build; defaults match Loop's own minimums (docs/BLOCKERS.md #13).
-BUILD_SETTINGS="${BUILD_SETTINGS:-IPHONEOS_DEPLOYMENT_TARGET=17.6 WATCHOS_DEPLOYMENT_TARGET=10.6}"
+# MAIN_APP_BUNDLE_IDENTIFIER: Loop builds it from your Apple team ID, empty here (it would give "com..loopkit").
+BUILD_SETTINGS="${BUILD_SETTINGS:-IPHONEOS_DEPLOYMENT_TARGET=17.6 WATCHOS_DEPLOYMENT_TARGET=10.6 MAIN_APP_BUNDLE_IDENTIFIER=com.linuxbuild.loopkit}"
 SIM="${SIM:-$HOME/sim/squashfs-root/AppRun}"
 . "$HOME/.loop-linux-env"   # written by setup-linux.sh: Swift (on arm64) and the plutil stand-in
 
@@ -35,6 +36,9 @@ else
 fi
 git -C "$SRC" log -1 --format='%h %s' | tee "$OUT/revision.txt"
 
+step "Linux fixes to Loop's source"
+"$(cd "$(dirname "$0")" && pwd)/loop-fixes.sh" "$SRC"
+
 step "Build (scheme $SCHEME, simulator)"
 start=$(date +%s)
 # shellcheck disable=SC2086 # BUILD_SETTINGS is a list of KEY=VALUE words
@@ -48,7 +52,11 @@ echo "built in $(( $(date +%s) - start )) s: $APP"
 
 step "Simulator device $PHONE ($MODEL)"
 "$SIM" device path "$PHONE" >/dev/null 2>&1 || "$SIM" device create --model "$MODEL" "$PHONE"
-"$SIM" start "$PHONE" --wait 1200
+# The simulator commands act on the device named by A64_DEVICE (its folder).
+export A64_DEVICE="$("$SIM" device path "$PHONE")"
+"$SIM" start "$PHONE" --wait 1200 || true
+# `start` can return while the phone is still booting; the first boot draws on the CPU and is slow.
+"$SIM" wait home 1800
 
 step "Install and launch"
 "$SIM" install "$APP"

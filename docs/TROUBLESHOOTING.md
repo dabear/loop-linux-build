@@ -24,5 +24,10 @@ Problems met while making this work, what caused them and what the scripts now d
 | A script phase fails with `shopt: not found`, `Bad substitution` or `pushd: not found` | `/bin/sh` is `dash` (Debian, Ubuntu); Loop's scripts need bash | `sudo dpkg-reconfigure dash`, answer No; `setup-linux.sh` refuses to continue otherwise |
 | `plutil: command not found` or `/usr/libexec/PlistBuddy: No such file` | macOS-only tools | installed from `tools/` by `setup-linux.sh` |
 
+| Build fails in "Capture Build Details": `popd: .: invalid argument` | Loop's `capture-build-details.sh` runs `popd .`; macOS's bash 3.2 ignores the argument, bash 5 rejects it | `loop-fixes.sh` changes it to `popd` (worth fixing in Loop itself) |
+| Bundle ID is `com..loopkit.Loop` | Loop builds it from your Apple team ID, which is empty here | `build-loop.sh` sets `MAIN_APP_BUNDLE_IDENTIFIER=com.linuxbuild.loopkit` |
+| `install`: `Unable to lookup in current state: Shutdown`, or `launch: No such file or directory` | the simulator commands act on the device named by `A64_DEVICE`, not on the one just started | `build-loop.sh` exports `A64_DEVICE` from `device path` |
+| Install runs before the phone has booted | `start --wait` can return while the phone is still starting | `build-loop.sh` also runs `wait home` |
+
 More entries are added as the Loop build is tested. See also [BLOCKERS.md](BLOCKERS.md), a review of Loop's targets
 against the simulator tool's documented limits, written before the first build.

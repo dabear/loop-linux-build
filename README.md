@@ -4,9 +4,9 @@ Build the [Loop](https://github.com/LoopKit/Loop) iPhone app on **Linux** and ru
 macOS. These scripts glue together existing open-source projects; they contain no Apple software and download nothing
 on your behalf that you have not asked for.
 
-> **Status: work in progress.** The Linux setup (simulator, iOS runtime, Swift toolchain, iOS SDK) works on Fedora 45
-> arm64. Building Loop itself is being tested now; this page is updated as steps are verified. See
-> [What is verified](#what-is-verified).
+> **Status: work in progress.** On Fedora 45 arm64 the setup works and **Loop builds for the iOS simulator**
+> (LoopKit's `dev` branch, the whole `LoopWorkspace` scheme). Running it in the simulator is being tested now; this
+> page is updated as steps are verified. See [What is verified](#what-is-verified).
 
 > **Not for dosing.** A simulator build is for development and testing only. It is not a way to run Loop for real
 > diabetes management. This is not medical advice; talk to your care team about any change to your therapy.
@@ -51,6 +51,7 @@ This repository adds only what was missing to make that work for Loop:
 | File | What it is |
 |---|---|
 | `setup-linux.sh` | Prepares a Linux machine: packages, the simulator tool, the iOS runtime, Swift, the iOS SDK |
+| `loop-fixes.sh` | Applies small, listed Linux-compatibility fixes to Loop's cloned source (today: one) |
 | `build-loop.sh` | Gets Loop's source, builds it, starts a simulated iPhone, installs and launches Loop, takes a screenshot |
 | `run-on-linux.sh` | On a Linux computer: runs the two scripts below in one go, unattended |
 | `run-in-lima.sh` | On a Mac: creates a Fedora Linux VM with [Lima](https://lima-vm.io) and runs the two scripts in it |
@@ -144,9 +145,12 @@ Safe to run again: it skips what is already done.
 
 1. Clones [LoopKit/LoopWorkspace](https://github.com/LoopKit/LoopWorkspace) with its submodules into
    `~/src/LoopWorkspace`, or updates it.
-2. Builds the `LoopWorkspace` scheme for the simulator with `x86sim dev build`. The log goes to `build.log`.
-3. Creates a simulated iPhone (`iPhone 17 Pro`) the first time, and starts it.
-4. Installs and launches Loop, waits, takes a screenshot and saves Loop's log.
+2. Applies `loop-fixes.sh` to the clone (see [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md#building-loop)).
+3. Builds the `LoopWorkspace` scheme for the simulator with `x86sim dev build`. The log goes to `build.log`. The
+   app's bundle ID is set to `com.linuxbuild.loopkit.Loop`, since there is no Apple team ID to build it from.
+4. Creates a simulated iPhone (`iPhone 17 Pro`) the first time, starts it and waits for its home screen (the first
+   boot is slow when the screen is drawn on the CPU).
+5. Installs and launches Loop, waits, takes a screenshot and saves Loop's log.
 
 ## Settings you can change
 
@@ -161,7 +165,7 @@ Set these as environment variables before a script, for example `LOOP_REF=main .
 | `LOOP_REPO` | LoopKit's LoopWorkspace | build: git URL (use your fork to build your own changes) |
 | `LOOP_REF` | `dev` | build: branch or tag |
 | `SCHEME` | `LoopWorkspace` | build: Xcode scheme |
-| `BUILD_SETTINGS` | deployment targets | build: extra `KEY=VALUE` build settings |
+| `BUILD_SETTINGS` | deployment targets, bundle ID | build: `KEY=VALUE` build settings (replaces the defaults) |
 | `PHONE`, `MODEL` | `loop`, `iPhone 17 Pro` | build: simulated device |
 | `OUT` | `~/loop-build-out` | build: where logs and the screenshot go |
 | `VM` | `iossim` | run-in-lima: VM name |
@@ -175,8 +179,8 @@ Set these as environment variables before a script, for example `LOOP_REF=main .
 | iOS 27.0 runtime | yes | | | |
 | Swift, xtool, pymobiledevice3, Swift Build | yes | | | |
 | iOS SDK from Xcode.app | yes | | | |
-| Loop builds | in progress | | | |
-| Loop launches in the simulator | not yet | | | |
+| Loop builds (LoopKit `dev`, full scheme) | yes: first build about 2.5 min on 8 cores | | | |
+| Loop launches in the simulator | in progress | | | |
 
 The `plutil` and `PlistBuddy` stand-ins match Apple's tools on 124 test cases (`tests/run.sh`, run on a Mac).
 
