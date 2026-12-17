@@ -16,7 +16,7 @@ Everything is scripted and runs without questions. Pick one:
 |---|---|---|
 | A Mac with Xcode | `./run-in-lima.sh` | builds Loop in a Linux VM on the Mac, runs it there |
 | A Mac with Xcode, and a Linux server with Docker | `./build-on-server.sh user@server` | builds Loop on the server in Docker, brings the app back, runs it in the Mac's Simulator on a freshly erased iPhone |
-| A Linux computer | `XCODE_SRC=/path/to/Xcode.xip ./run-on-linux.sh` (on Linux) | builds Loop and runs it in the iOS simulator on Linux |
+| A Linux computer | `curl -fsSL https://raw.githubusercontent.com/dabear/loop-linux-build/main/get.sh \| bash` (on Linux) | gets this repository, finds Xcode (or copies it from your Mac with `XCODE_FROM=user@mac`), sets up, builds Loop |
 | A Linux-built `Loop.app.tar.gz` | `./run-in-apple-simulator.sh Loop.app.tar.gz` | installs it on a freshly erased iPhone in the Mac's Simulator |
 
 Each command downloads what it needs: the simulator tool, the iOS runtime, Swift and Loop's source. The only thing
@@ -69,7 +69,8 @@ This repository adds only what was missing to make that work for Loop:
 | `setup-linux.sh` | Prepares a Linux machine: packages, the simulator tool, the iOS runtime, Swift, the iOS SDK |
 | `loop-fixes.sh` | Applies small, listed Linux-compatibility fixes to Loop's cloned source (today: one) |
 | `build-loop.sh` | Gets Loop's source, builds it, starts a simulated iPhone, installs and launches Loop, takes a screenshot |
-| `run-on-linux.sh` | On a Linux computer: runs `setup-linux.sh` and `build-loop.sh` in one go, unattended |
+| `get.sh` | On Linux: one-line install; clones or updates this repository and runs `run-on-linux.sh` |
+| `run-on-linux.sh` | On Linux: finds or fetches Xcode, then runs `setup-linux.sh` and `build-loop.sh`, unattended |
 | `build-on-server.sh` | On a Mac: builds on a Linux server in Docker, downloads the app, runs it in the Mac's Simulator |
 | `run-in-apple-simulator.sh` | On a Mac: installs a simulator build on a freshly erased iPhone in Apple's Simulator, launches it, takes a screenshot |
 | `Dockerfile` | Ubuntu 24.04 image with the packages baked in, used by `build-on-server.sh` |
@@ -148,22 +149,33 @@ Apple's SDK outside them.
 
 ## Option C: on a Linux computer
 
-1. **Get this repository:**
-   ```sh
-   git clone https://github.com/dabear/loop-linux-build.git
-   cd loop-linux-build
-   ```
-2. **Make Xcode available:** copy `/Applications/Xcode.app` from a Mac, or download `Xcode.xip` (see
-   [What you need](#what-you-need)).
-3. **Run it** (one command, no questions; `sudo` asks for your password once unless it is passwordless):
-   ```sh
-   XCODE_SRC=~/Downloads/Xcode_27.xip ./run-on-linux.sh
-   ```
-4. **Look at the result** in `~/loop-build-out/`.
+One command, run on the Linux computer:
 
-On Debian and Ubuntu the setup switches `/bin/sh` to bash (Loop's build scripts need it), and on Ubuntu 24.04+ it
-allows unprivileged user namespaces (the simulator needs them). Both are done without prompts; see
-[What each script does](#what-each-script-does).
+```sh
+curl -fsSL https://raw.githubusercontent.com/dabear/loop-linux-build/main/get.sh | bash
+```
+
+`get.sh` clones this repository into `~/loop-linux-build` (or updates it) and runs `run-on-linux.sh`, which:
+
+1. **Finds Xcode** for the iOS SDK, in this order:
+   - `XCODE_SRC`, if you set it;
+   - `~/Downloads/Xcode*.xip`, `~/xcode/Xcode*.app`, `~/Xcode*.app`, `/opt/Xcode*.app`;
+   - with `XCODE_FROM=user@mac`: copies `/Applications/Xcode*.app` from that Mac over SSH (about 10 GB, once);
+   - otherwise it downloads Xcode with the simulator tool, which needs an Apple ID sign-in: the only interactive
+     step. Put `Xcode.xip` in `~/Downloads` first, or use `XCODE_FROM`, to avoid it.
+2. Runs `setup-linux.sh`, then `build-loop.sh`.
+3. Leaves the results in `~/loop-build-out/`.
+
+Settings pass through as environment variables, for example:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/dabear/loop-linux-build/main/get.sh | XCODE_FROM=me@my-mac BUILD_ONLY=1 bash
+```
+
+`sudo` asks for your password once (for packages) unless it is passwordless. On Debian and Ubuntu the setup switches
+`/bin/sh` to bash (Loop's build scripts need it), and on Ubuntu 24.04+ it allows unprivileged user namespaces (the
+simulator needs them); both without prompts. With `BUILD_ONLY=1` the result is `~/loop-build-out/Loop.app.tar.gz`,
+ready for [Apple's Simulator on a Mac](#run-a-linux-build-in-apples-simulator).
 
 ## Run a Linux build in Apple's Simulator
 
@@ -216,7 +228,8 @@ Set these as environment variables before a script, for example `LOOP_REF=main .
 
 | Variable | Default | Used by |
 |---|---|---|
-| `XCODE_SRC` | (required) | setup: `Xcode.app` or `Xcode.xip` to take the SDK from |
+| `XCODE_SRC` | searched (run-on-linux) | setup: `Xcode.app` or `Xcode.xip` to take the SDK from |
+| `XCODE_FROM` | (none) | run-on-linux: `user@mac` to copy Xcode from |
 | `RUNTIME_BUILD` | `24A434` (iOS 27.0) | setup: simulator runtime; match it to your Xcode's iOS version |
 | `SIM_VER` | pinned release | setup: simulator tool version |
 | `SWIFT_VER` | `6.4.3` | setup (arm64): swift.org Swift version |
@@ -243,7 +256,7 @@ Set these as environment variables before a script, for example `LOOP_REF=main .
 | Swift, xtool, pymobiledevice3, Swift Build | yes | | |
 | iOS SDK from Xcode.app | yes | | |
 | Loop builds (LoopKit `dev`, full scheme) | yes: first build about 2.5 min on 8 cores | | |
-| Loop launches in the simulator on Linux | in progress | not used | |
+| Loop launches in the simulator on Linux | not yet: the phone's first boot stays dark (arm64 fork, CPU rendering in a VM) | not used | |
 | The Linux-built app runs in **Apple's Simulator** on a Mac (iOS 27.0) | yes: "Welcome to Loop" | | |
 
 The `plutil` and `PlistBuddy` stand-ins match Apple's tools on 124 test cases (`tests/run.sh`, run on a Mac).

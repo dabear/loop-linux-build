@@ -17,6 +17,12 @@ Problems met while making this work, what caused them and what the scripts now d
 | The 8 GB iOS runtime downloads again on every run | the "already installed" check read the wrong JSON shape | fixed: reads `runtimes[].downloaded` |
 | 7-Zip prints `ERROR: Dangerous link via another link was ignored` while unpacking the runtime | symlinks inside Apple's runtime image | harmless so far: the runtime installs and the check passes |
 
+## Docker
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Package installs in the container crawl (hundreds of KB/s) while the server itself downloads fast | Docker's bridge network, for example behind a VPN interface with a smaller MTU | `build-on-server.sh` uses `--network host` for both `docker build` and `docker run` |
+
 ## Building Loop
 
 | Symptom | Cause | Fix |
