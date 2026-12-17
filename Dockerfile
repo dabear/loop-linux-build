@@ -1,14 +1,15 @@
-# Ubuntu 24.04 image that sets up and builds Loop with run-on-linux.sh.
+# Ubuntu 26.04 image that sets up and builds Loop with run-on-linux.sh.
 # Run it with --privileged (the simulator tool uses user namespaces) and a volume on /home/builder, so the 30 GB of
 # downloads and toolchain survive between runs. See README.md, "Option C: Docker".
-FROM ubuntu:24.04
+# 26.04, not 24.04: xtool needs libimobiledevice 1.4.0 or newer.
+FROM ubuntu:26.04
 ENV DEBIAN_FRONTEND=noninteractive
 # The packages setup-linux.sh installs, baked in so a new container does not download them again.
 # IPv4 for apt: on some networks IPv6 to Ubuntu's archive is many times slower.
 RUN echo 'Acquire::ForceIPv4 "true";' > /etc/apt/apt.conf.d/99force-ipv4 \
  && apt-get update -qq && apt-get install -y -qq sudo git curl ca-certificates python3 \
     libssl3t64 libvulkan1 mesa-vulkan-drivers zip rsync build-essential clang librsvg2-bin poppler-utils \
-    libheif-examples libimobiledevice-dev libssl-dev libxml2 liblzma-dev zlib1g-dev libcurl4-openssl-dev \
+    libheif-examples libimobiledevice-dev libssl-dev libxml2-16 liblzma-dev zlib1g-dev libcurl4-openssl-dev \
     libsqlite3-dev uuid-dev libncurses-dev usbmuxd libimobiledevice-utils && rm -rf /var/lib/apt/lists/* \
  && useradd -m -s /bin/bash builder && echo 'builder ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/builder
 COPY --chown=builder . /opt/loop-linux-build

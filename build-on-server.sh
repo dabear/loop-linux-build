@@ -24,19 +24,12 @@ step "Copy the scripts and $XCODE_NAME to the server (Xcode: once, then only cha
 rsync -a --delete --exclude .git --exclude out -e "$SSH" "$HERE/" "$HOST:loop-linux-build/"
 rsync -a -e "$SSH" "$XCODE_APP" "$HOST:xcode/"
 
-# --network host: Docker's bridge network can be far slower than the host's (seen behind a VPN: 0.2 vs 40 MB/s).
-step "Build in Docker on the server (setup is skipped where already done)"
-remote "cd ~/loop-linux-build && docker build -q --network host -t loop-linux-build . >/dev/null && \
-  docker rm -f loop-linux-build >/dev/null 2>&1; \
-  docker run -d --name loop-linux-build --privileged --network host \
-    -v loop-linux-home:/home/builder -v \"\$HOME/xcode:/xcode:ro\" \
-    -e XCODE_SRC=/xcode/$XCODE_NAME -e LOOP_REF=$LOOP_REF -e BUILD_ONLY=1 loop-linux-build >/dev/null && \
-  docker logs -f loop-linux-build 2>&1 | grep --line-buffered -E '^== |BUILD (SUCCEEDED|FAILED)|built in|error:|FAIL'; \
-  exit \$(docker wait loop-linux-build)"
+step "Build in Docker on the server (build-in-docker.sh; setup is skipped where already done)"
+remote "cd ~/loop-linux-build && LOOP_REF=$LOOP_REF BUILD_ONLY=1 XCODE_SRC=\"\$HOME/xcode/$XCODE_NAME\" ./build-in-docker.sh"
 
-step "Download the app"
+step "Download the results"
 mkdir -p "$HERE/out"
-remote 'docker cp loop-linux-build:/home/builder/loop-build-out/. - ' | tar -x -C "$HERE/out"
+rsync -a -e "$SSH" "$HOST:loop-linux-build/out/" "$HERE/out/"
 ls -lh "$HERE/out"
 
 [ "${NO_SIM:-0}" = 1 ] && exit 0

@@ -77,7 +77,7 @@ This repository adds only what was missing to make that work for Loop:
 | `run-on-linux.sh` | On Linux: finds or fetches Xcode, then runs `setup-linux.sh` and `build-loop.sh`, unattended |
 | `build-on-server.sh` | On a Mac: builds on a Linux server in Docker, downloads the app, runs it in the Mac's Simulator |
 | `run-in-apple-simulator.sh` | On a Mac: installs a simulator build on a freshly erased iPhone in Apple's Simulator, launches it, takes a screenshot |
-| `Dockerfile` | Ubuntu 24.04 image with the packages baked in, used by `build-on-server.sh` |
+| `Dockerfile` | Ubuntu 26.04 image with the packages baked in, used by `build-in-docker.sh` |
 | `run-in-lima.sh` | On a Mac: creates a Fedora Linux VM with [Lima](https://lima-vm.io) and runs the two scripts in it |
 | `tools/plutil`, `tools/PlistBuddy` | Small Python stand-ins for two macOS tools that Loop's build scripts call |
 | `tests/run.sh` | Compares the stand-ins with Apple's real tools (run on a Mac) |
@@ -86,7 +86,7 @@ This repository adds only what was missing to make that work for Loop:
 
 | | Minimum |
 |---|---|
-| Linux | glibc 2.39 or newer and kernel 6.11+ recommended: Fedora 41+, Debian 13, Ubuntu 24.04+ (older kernels run, slower) |
+| Linux | for the native route: Ubuntu 26.04+ or Fedora 41+ (xtool needs libimobiledevice 1.4.0; Ubuntu 24.04 and Debian 13 ship 1.3.0). With Docker any distribution works: the image is Ubuntu 26.04. Kernel 6.11+ recommended |
 | CPU | x86-64 or arm64, 8 cores recommended |
 | Memory | 16 GB for the machine or VM (8 GB minimum) |
 | Disk | about 80 GB free (iOS runtime 8 GB download and 24 GB unpacked, toolchain, Loop's source and build) |
@@ -113,7 +113,7 @@ You need Docker (your user able to run `docker`), about 60 GB of disk, and Xcode
    curl -fsSL https://raw.githubusercontent.com/dabear/loop-linux-build/main/get.sh | bash
    ```
    `get.sh` clones this repository into `~/loop-linux-build` and runs `build-in-docker.sh`, which builds the image
-   (Ubuntu 24.04 with the packages baked in), runs the setup and the Loop build in a container, and copies the results
+   (Ubuntu 26.04 with the packages baked in), runs the setup and the Loop build in a container, and copies the results
    to `~/loop-linux-build/out/`.
 3. **Use the result:** `out/Loop.app.tar.gz` is a simulator build of Loop. Copy it to a Mac and run
    `./run-in-apple-simulator.sh Loop.app.tar.gz` there ([details](#run-a-linux-build-in-apples-simulator)).
@@ -282,9 +282,9 @@ Set these as environment variables before a script, for example `LOOP_REF=main .
 
 ## What is verified
 
-| Step | Fedora 45 arm64 (Lima VM on Apple silicon) | Ubuntu 24.04 x86-64 (Docker) | Debian 13 |
+| Step | Fedora 45 arm64 (Lima VM on Apple silicon) | Ubuntu 26.04 x86-64 (Docker) | Debian 13 |
 |---|---|---|---|
-| System packages | yes | in progress | not yet |
+| System packages | yes | yes | too old: libimobiledevice 1.3.0 |
 | Simulator tool download and checksum | yes | | |
 | iOS 27.0 runtime | yes | not used | |
 | Swift, xtool, pymobiledevice3, Swift Build | yes | | |

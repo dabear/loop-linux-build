@@ -13,6 +13,8 @@ Problems met while making this work, what caused them and what the scripts now d
 | `lldb needs libpython3.9.so.1.0` | swift.org's lldb is linked against Python 3.9 | installs `python3.9-libs` (only lldb needs it) |
 | xtool build: `'lzma.h' file not found` | missing development headers | installs `xz-devel`, `zlib-ng-compat-devel`, `libcurl-devel`, `sqlite-devel`, `libuuid-devel`, `ncurses-devel` |
 | `WARNING: zip / cc / pdftocairo / heif-convert is missing` | missing tools for app packaging and asset catalogs | installs `zip`, `gcc`, `clang`, `poppler-utils`, `libheif-tools`, `librsvg2-tools` |
+| `libimobiledevice 1.3.0 ... is too old for xtool: it needs 1.4.0 or newer` | Ubuntu 24.04 and Debian 13 ship 1.3.0 | use Ubuntu 26.04+ or Fedora 41+ (the Docker image is Ubuntu 26.04) |
+| Ubuntu 26.04: `Package 'libxml2' has no installation candidate` | renamed to `libxml2-16` | `setup-linux.sh` tries `libxml2-16`, then `libxml2` |
 | `dev setup` exits 1 with "toolchain ready except the iOS SDK" | expected: the SDK is the next step | the script continues to `dev setup sdk` |
 | The 8 GB iOS runtime downloads again on every run | the "already installed" check read the wrong JSON shape | fixed: reads `runtimes[].downloaded` |
 | 7-Zip prints `ERROR: Dangerous link via another link was ignored` while unpacking the runtime | symlinks inside Apple's runtime image | harmless so far: the runtime installs and the check passes |
