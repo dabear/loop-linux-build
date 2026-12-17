@@ -186,7 +186,8 @@ The `plutil` and `PlistBuddy` stand-ins match Apple's tools on 124 test cases (`
 
 ## Licenses and Apple's terms
 
-- **This repository's own files** are scripts and documentation. A license will be added before it is made public.
+- **This repository's own files** are scripts and documentation. There is no license file yet; until one is added,
+  ask before reusing them.
 - **x86Sim and Arm64Sim** are GPL-3.0-or-later. Darling is GPL-3.0. They are downloaded from their own releases, not
   included here.
 - **Apple's software** (the iOS SDK inside Xcode and the simulator runtimes) is never included in or redistributed by
