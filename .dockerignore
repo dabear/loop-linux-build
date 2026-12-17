@@ -5,3 +5,8 @@ out/
 **/*.xip
 **/*.app
 **/*.tar.gz
+# Signing files must never go into the image (device builds mount SIGNING_DIR read-only instead)
+**/*.p12
+**/*.mobileprovision
+**/cert.password
+**/*.ipa

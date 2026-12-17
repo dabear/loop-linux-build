@@ -9,6 +9,8 @@ development.
 
 > **Work in progress.** It works on the setups we tested. See [What is verified](#what-is-verified).
 
+A signed `Loop.ipa` for a real iPhone is an advanced, opt-in option: [Signed builds for a real iPhone](#signed-builds-for-a-real-iphone).
+
 ## Contents
 
 - [What you need](#what-you-need)
@@ -22,6 +24,7 @@ development.
     - [Option E: with GitHub Actions](#option-e-with-github-actions)
   - [The Docker build in detail](#the-docker-build-in-detail)
   - [Run a Linux build in Apple's Simulator](#run-a-linux-build-in-apples-simulator)
+  - [Signed builds for a real iPhone](#signed-builds-for-a-real-iphone)
   - [Get Xcode from Apple (one-off)](#get-xcode-from-apple-one-off)
   - [Settings you can change](#settings-you-can-change)
   - [What each script does](#what-each-script-does)
@@ -268,6 +271,117 @@ and launches the app, takes a screenshot (`out/apple-sim-screenshot.png`) and pr
 refused for the signature, it re-signs the app ad hoc and tries again. `ERASE=0` keeps the phone's data, `DEVICE=`
 picks another name. Remove the phone with the `xcrun simctl delete` command it prints.
 
+## Signed builds for a real iPhone
+
+With `BUILD_TARGET=device` the build makes a Release build of Loop for real iPhones and signs it with your own
+certificate and provisioning profiles, like LoopKit's own CI build: the result is `out/Loop.ipa`. Simulator builds stay
+the default and are not changed by any of this.
+
+> **Read this first.** Loop is an automated insulin dosing app. A device build made here uses a toolchain that neither
+> Apple nor LoopKit has validated: swift.org's Swift compiler with x86Sim's changes, and Linux stand-ins for Xcode's
+> tools (Swift Build behind x86Sim's `xcodebuild`, asset and storyboard compilers, `rcodesign` for signing). A wrong
+> build can dose wrongly. Test it thoroughly, for example with a simulated pump and CGM, before you rely on it. This is
+> not medical advice. Talk to your care team about any change to your therapy.
+>
+> Apple's terms: signing an app outside Xcode on a computer that is not a Mac is outside the Xcode and Apple SDKs
+> Agreement, as for the SDK itself (see [Apple's terms](#licenses-and-apples-terms)).
+
+The build stops unless you set `DEVICE_BUILD_ACK=1`, and prints the warning above at the start and at the end.
+
+**What you need.**
+
+- An Apple Developer Program membership and its **team ID** (10 characters, Apple Developer > Membership).
+- A signing **certificate with its private key** as a `.p12` file, and its password (Apple Development, or Apple
+  Distribution for Ad Hoc and App Store profiles).
+- One **provisioning profile** per bundle ID, each listing that certificate. With `MAIN` = `com.<TEAM_ID>.loopkit`
+  (or your `MAIN_APP_BUNDLE_IDENTIFIER`):
+
+  | Target | Bundle ID | Capabilities its profile needs |
+  |---|---|---|
+  | Loop | `MAIN` | App Groups (`group.MAINGroup`), HealthKit, Push Notifications, SiriKit, NFC Tag Reading, Time Sensitive Notifications |
+  | Loop Intent Extension | `MAIN.Loop-Intent-Extension` | App Groups |
+  | Loop Widget Extension | `MAIN.LoopWidgetExtension` | App Groups |
+  | Loop Status Extension (`main` branch) | `MAIN.statuswidget` | App Groups |
+  | WatchApp | `MAIN.LoopWatch` | none |
+  | WatchApp Extension (`main` branch) | `MAIN.LoopWatch.watchkitextension` | HealthKit, SiriKit |
+
+  Use **Development** or **Ad Hoc** profiles that list your iPhone's UDID to install the `.ipa` directly; an **App
+  Store** profile only works through TestFlight (this project does not upload anything). You can register the IDs and
+  capabilities in Apple Developer (Certificates, Identifiers & Profiles), or with LoopWorkspace's own GitHub workflows
+  "Add Identifiers" and "Create Certificates", then download the profiles there.
+
+**Put them in a folder outside this repository** (the build refuses one inside it, since this folder goes to Docker
+and to build servers), readable only by you:
+
+```sh
+umask 077 && mkdir -p ~/loop-signing/profiles
+cp ~/Downloads/Certificates.p12 ~/loop-signing/cert.p12
+cp ~/Downloads/*.mobileprovision ~/loop-signing/profiles/       # file names do not matter
+# in bash; typed, so the password stays out of the shell's history:
+read -rs -p "p12 password: " pw && printf '%s\n' "$pw" > ~/loop-signing/cert.password && unset pw
+chmod 600 ~/loop-signing/cert.p12 ~/loop-signing/cert.password
+```
+
+**Build** (Docker, as in [Build Loop](#build-loop); the setup is the same):
+
+```sh
+BUILD_TARGET=device DEVICE_BUILD_ACK=1 SIGNING_DIR=~/loop-signing TEAM_ID=ABCDE12345 ./build-in-docker.sh
+```
+
+The same variables work with `./run-on-linux.sh` (without Docker) and `./build-on-server.sh user@server` (from a Mac);
+for GitHub Actions see [docs/GITHUB-ACTIONS.md](docs/GITHUB-ACTIONS.md#signed-builds-for-a-real-iphone).
+`out/` then has `Loop.ipa`, `build.log` and `revision.txt`. Install the `.ipa` with Apple Configurator or Xcode's
+Devices window on a Mac, or a tool such as `ideviceinstaller` on Linux.
+
+**What happens.**
+
+1. Before anything is downloaded: the opt-in, the warning, and the inputs (files present, `cert.p12` and
+   `cert.password` mode 0600, at least one profile, `TEAM_ID` well-formed).
+2. A Release build for `generic/platform=iOS` with signing turned off, through x86Sim's `xcodebuild` (`x86sim dev build`
+   has no device mode for Xcode workspaces), with `MAIN_APP_BUNDLE_IDENTIFIER`, `DEVELOPMENT_TEAM` and
+   `LOOP_DEVELOPMENT_TEAM` from your inputs.
+3. `sign-loop.sh` matches every bundle in the app (the app, its extensions, the watch app and its extension) to the
+   profile for its bundle ID (an exact ID before a wildcard), and checks, **before anything is signed**, that the
+   profile is for `TEAM_ID`, lists the certificate in `cert.p12`, has not expired, and allows **every entitlement**
+   that target's entitlements file in Loop's source asks for (`Loop/Loop.entitlements` and the extensions' files). A
+   failure names the target, the entitlement and the profile, for example:
+   ```
+   error: Loop (com.ABCDE12345.loopkit): entitlement com.apple.developer.healthkit (requested by Loop/Loop.entitlements) is not in profile "Loop Dev" (loop.mobileprovision); enable that capability for com.ABCDE12345.loopkit in Apple Developer and download the profile again
+   ```
+4. It signs inside-out with `rcodesign` (installed by x86Sim's setup): frameworks, then each extension and the watch
+   app with its own profile embedded and its own entitlements, then the app. It packs `Loop.ipa`.
+5. It unpacks the `.ipa` and, for every bundle, prints and checks the signature read back from the executable
+   (identifier, team, the certificate from `cert.p12`, the entitlements) and the embedded profile, checks that every
+   framework is signed, and runs `rcodesign verify`. If anything is off, no `.ipa` is kept.
+
+**How the secrets are handled.** The certificate and its password are files, never command-line arguments (rcodesign
+gets `--p12-password-file`, openssl `-passin file:`), never printed, and never a Docker container variable (which
+`docker inspect` would show): Docker mounts `SIGNING_DIR` read-only at `/run/signing`, and the container copies it into
+a private temporary folder if its user may not read the files. `build-on-server.sh` copies the folder to the server's
+`~/.loop-linux-signing` (0700) for the run and deletes it afterwards, also after a failure. `.gitignore` and
+`.dockerignore` exclude `*.p12`, `*.mobileprovision`, `cert.password` and `*.ipa`. `TEAM_ID` and the bundle ID are not
+secret: they are in every signed app.
+
+| Variable | Default | |
+|---|---|---|
+| `BUILD_TARGET` | `simulator` | `device` for a signed `Loop.ipa` |
+| `DEVICE_BUILD_ACK` | (none) | must be `1` for a device build |
+| `SIGNING_DIR` | (none) | the folder above |
+| `TEAM_ID` | (none) | your Apple team ID |
+| `MAIN_APP_BUNDLE_IDENTIFIER` | `com.$TEAM_ID.loopkit` | Loop's main bundle ID, as in `LoopConfigOverride.xcconfig` |
+
+**App Store Connect API key: not supported.** x86Sim can provision automatically with an API key (`ASC_KEY_ID`,
+`ASC_ISSUER_ID`), but only for xtool projects, and it does not enable HealthKit, SiriKit, NFC or time-sensitive
+notifications, or assign an app group to several bundle IDs, all of which Loop needs. Make the profiles once in Apple
+Developer or with LoopWorkspace's workflows instead. Details: [docs/SIGNING-DESIGN.md](docs/SIGNING-DESIGN.md).
+
+**What is tested.** `tests/signing-flow.sh` (on a Mac, with a throwaway self-signed certificate, synthetic profiles,
+Loop's real entitlements files and stand-ins for x86sim, rcodesign, docker, ssh and rsync) covers the opt-in, the
+input checks, profile matching, the entitlement checks, the signing order, the checks after signing, the Docker, server
+and GitHub Actions plumbing, and that the password never shows up in output or arguments. **Not yet tested**: a real
+Release device build of Loop with x86Sim, real `rcodesign` signing, Apple-issued profiles, installing on an iPhone, and
+the Docker and GitHub Actions runs themselves. Treat the first `.ipa` you make with extra care.
+
 ## Get Xcode from Apple (one-off)
 
 The iOS SDK only comes inside Xcode. You can download `Xcode.xip` (the compressed installer, a *xip* file) in any
@@ -354,6 +468,7 @@ passes the setup and build settings below into the container when they are set.
 | `PHONE`, `MODEL` | `loop`, `iPhone 17 Pro` | build: simulated device |
 | `OUT` | `~/loop-build-out` | build: where logs and the screenshot go |
 | `BUILD_ONLY` | `0` (`1` in build-in-docker) | setup and build: `1` skips the iOS runtime and the simulator run, and only builds |
+| `BUILD_TARGET`, `DEVICE_BUILD_ACK`, `SIGNING_DIR`, `TEAM_ID`, `MAIN_APP_BUNDLE_IDENTIFIER` | `simulator`, (none) | build, build-in-docker, build-on-server, run-on-linux: a signed device build, see [Signed builds for a real iPhone](#signed-builds-for-a-real-iphone) |
 | `VM`, `VM_MEMORY` | `iossim`, `20` (less on a smaller Mac) | run-in-lima: VM name, memory in GB for a new VM |
 | `SSH` | `ssh` | build-on-server: ssh command (for example with `-S socket`) |
 | `XCODE_APP` | first `/Applications/Xcode*.app` | run-in-lima, build-on-server: the Xcode to use |
@@ -395,6 +510,9 @@ Safe to run again: it skips what is already done.
    boot is slow when the screen is drawn on the CPU).
 5. Installs and launches Loop, waits, takes a screenshot and saves Loop's log.
 
+With `BUILD_TARGET=device`, steps 3 to 5 are replaced by a Release build for real iPhones and `sign-loop.sh`, which
+signs it into `Loop.ipa` ([Signed builds for a real iPhone](#signed-builds-for-a-real-iphone)).
+
 ## How it works
 
 Apple only ships the iOS Simulator for Macs. The open-source project [x86Sim](https://github.com/x86sim/x86sim)
@@ -433,6 +551,9 @@ This repository adds only what was missing to make that work for Loop (see the n
 
 The `plutil` and `PlistBuddy` stand-ins match Apple's tools on 124 test cases (`tests/run.sh`, run on a Mac).
 
+Signed device builds are tested only with stand-ins so far (`tests/signing-flow.sh`, 45 checks, on a Mac); a real device
+build and signing are not yet verified ([details](#signed-builds-for-a-real-iphone)).
+
 ## Files in this repository
 
 | File | What it is |
@@ -448,11 +569,15 @@ The `plutil` and `PlistBuddy` stand-ins match Apple's tools on 124 test cases (`
 | `loop-fixes.sh` | Applies small, listed Linux-compatibility fixes to Loop's cloned source (today: one) |
 | `build-loop.sh` | Gets Loop's source, builds it, starts a simulated iPhone, installs and launches Loop, takes a screenshot |
 | `build-on-server.sh` | On a Mac: builds on a Linux server in Docker, downloads the app, runs it in the Mac's Simulator |
+| `device-build.sh` | Device builds: the opt-in, the warning and the signing input checks, for the build scripts |
+| `sign-loop.sh` | Signs a device build of Loop with your certificate and profiles into `Loop.ipa`, with checks before and after |
+| `tools/loop-signing.py` | Profile matching, entitlement checks and signature read-back for `sign-loop.sh` |
 | `run-in-apple-simulator.sh` | On a Mac: installs a simulator build on a freshly erased iPhone in Apple's Simulator, launches it, takes a screenshot |
 | `run-in-lima.sh` | On a Mac: creates a Fedora Linux VM with [Lima](https://lima-vm.io) and runs the two scripts in it |
 | `tools/plutil`, `tools/PlistBuddy` | Small Python stand-ins for two macOS tools that Loop's build scripts call |
 | `tests/run.sh` | Compares the stand-ins with Apple's real tools (run on a Mac) |
 | `tests/get-xcode-flow.sh` | Tests `get-xcode.sh` and the "no Xcode" stops with stand-ins (no Apple sign-in, no network) |
+| `tests/signing-flow.sh` | Tests device builds and signing with a throwaway certificate and stand-ins (on a Mac; no Apple credentials) |
 | `docs/` | Troubleshooting, GitHub Actions, build risks, download safety (see below) |
 
 ## Licenses and Apple's terms
@@ -475,4 +600,5 @@ The `plutil` and `PlistBuddy` stand-ins match Apple's tools on 124 test cases (`
 - [Troubleshooting](docs/TROUBLESHOOTING.md)
 - [Build Loop with GitHub Actions](docs/GITHUB-ACTIONS.md)
 - [Known build risks in Loop](docs/BLOCKERS.md)
+- [Signed device builds: research and design](docs/SIGNING-DESIGN.md)
 - [Is the simulator download safe?](docs/PROVENANCE.md)

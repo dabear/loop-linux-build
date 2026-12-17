@@ -10,9 +10,27 @@
 #   PHONE      simulator device name (default loop), MODEL its model (default "iPhone 17 Pro")
 #   OUT        where logs and the screenshot go (default ~/loop-build-out)
 #   BUILD_ONLY=1  stop after the build: pack Loop.app as $OUT/Loop.app.tar.gz, no simulator
+#   BUILD_TARGET  simulator (default) or device: a Release build for real iPhones, signed into $OUT/Loop.ipa by
+#              sign-loop.sh; needs DEVICE_BUILD_ACK=1, SIGNING_DIR and TEAM_ID (device-build.sh, README "Signed builds
+#              for a real iPhone"). No simulator is used.
 set -euo pipefail
 # The compiler's module cache opens many files at once; a soft limit of 1024 (common in containers) is too low.
 ulimit -n "$(ulimit -Hn)" 2>/dev/null || true
+HERE="$(cd "$(dirname "$0")" && pwd)"
+BUILD_TARGET="${BUILD_TARGET:-simulator}"
+case "$BUILD_TARGET" in
+  simulator) ;;
+  device)
+    . "$HERE/device-build.sh"
+    device_check_ack || exit 1
+    device_warning start
+    export DEVICE_WARNED=1   # sign-loop.sh: printed here, at the start and the end
+    SIGN_TMP="$(mktemp -d "${TMPDIR:-/tmp}/loop-signing.XXXXXX")"
+    trap 'rm -rf "$SIGN_TMP"' EXIT
+    device_readable_copy "$SIGN_TMP/signing" || exit 1
+    device_check_inputs "$HERE" || exit 1 ;;
+  *) echo "error: BUILD_TARGET must be simulator or device (got \"$BUILD_TARGET\")" >&2; exit 1 ;;
+esac
 
 # LOOP_REPO / LOOP_REF: the old names, still accepted.
 LOOP_WORKSPACE="${LOOP_WORKSPACE:-${LOOP_REPO:-https://github.com/LoopKit/LoopWorkspace.git}}"
@@ -24,7 +42,13 @@ MODEL="${MODEL:-iPhone 17 Pro}"
 OUT="${OUT:-$HOME/loop-build-out}"
 # Build settings passed to the build; defaults match Loop's own minimums (docs/BLOCKERS.md #13).
 # MAIN_APP_BUNDLE_IDENTIFIER: Loop builds it from your Apple team ID, empty here (it would give "com..loopkit").
-BUILD_SETTINGS="${BUILD_SETTINGS:-IPHONEOS_DEPLOYMENT_TARGET=17.6 WATCHOS_DEPLOYMENT_TARGET=10.6 MAIN_APP_BUNDLE_IDENTIFIER=com.linuxbuild.loopkit}"
+if [ "$BUILD_TARGET" = simulator ]; then
+  BUILD_SETTINGS="${BUILD_SETTINGS:-IPHONEOS_DEPLOYMENT_TARGET=17.6 WATCHOS_DEPLOYMENT_TARGET=10.6 MAIN_APP_BUNDLE_IDENTIFIER=com.linuxbuild.loopkit}"
+else
+  # A device build: bundle IDs, app group and team from your signing inputs, as LoopConfigOverride.xcconfig sets them
+  BUILD_SETTINGS="${BUILD_SETTINGS:-IPHONEOS_DEPLOYMENT_TARGET=17.6 WATCHOS_DEPLOYMENT_TARGET=10.6}"
+  BUILD_SETTINGS="$BUILD_SETTINGS MAIN_APP_BUNDLE_IDENTIFIER=$MAIN_APP_BUNDLE_IDENTIFIER DEVELOPMENT_TEAM=$TEAM_ID LOOP_DEVELOPMENT_TEAM=$TEAM_ID"
+fi
 SIM="${SIM:-${SIM_DIR:-$HOME/sim}/squashfs-root/AppRun}"
 [ -f "$HOME/.loop-linux-env" ] && [ -x "$SIM" ] || { echo "the setup is not done yet: run setup-linux.sh first" >&2; exit 1; }
 # shellcheck source=/dev/null # written by setup-linux.sh: Swift (on arm64) and the plutil stand-in
@@ -58,6 +82,36 @@ git -C "$SRC" log -1 --format='%h %s' | tee "$OUT/revision.txt"
 
 step "Linux fixes to Loop's source"
 "$(cd "$(dirname "$0")" && pwd)/loop-fixes.sh" "$SRC"
+
+if [ "$BUILD_TARGET" = device ]; then
+  step "Build (scheme $SCHEME, Release for real iPhones, unsigned: signed in the next step)"
+  rm -f "$OUT/Loop.ipa" "$OUT/Loop.app.tar.gz"   # a result from an earlier run must not pass for this one's
+  DERIVED="${DERIVED_DATA:-$HOME/.cache/loop-linux-build/DerivedData-device}"
+  start=$(date +%s)
+  # The call x86Sim's own device mode makes (docs/SIGNING-DESIGN.md, section 1): `x86sim dev build` has no device mode
+  # for Xcode workspaces. Signing is off here; sign-loop.sh signs every bundle afterwards.
+  # shellcheck disable=SC2086 # BUILD_SETTINGS is a list of KEY=VALUE words
+  if ! (cd "$SRC" && "$SIM" tool xcodebuild -workspace LoopWorkspace.xcworkspace -scheme "$SCHEME" \
+        -configuration Release -destination generic/platform=iOS -derivedDataPath "$DERIVED" \
+        CODE_SIGNING_ALLOWED=NO $BUILD_SETTINGS build) 2>&1 | tee "$OUT/build.log"; then
+    echo "BUILD FAILED after $(( $(date +%s) - start )) s; see $OUT/build.log" >&2
+    exit 1
+  fi
+  # The stand-in xcodebuild names what it built in "product: <path>" lines; the scheme builds several products.
+  APP="$(sed -n 's|^product: \(.*/Loop\.app\)$|\1|p' "$OUT/build.log" | tail -1)"
+  [ -n "$APP" ] || APP="$DERIVED/Build/Products/Release-iphoneos/Loop.app"
+  echo "built in $(( $(date +%s) - start )) s: $APP"
+  [ -d "$APP" ] || { echo "error: no Loop.app found (looked for a product: line in $OUT/build.log, then $APP)" >&2; exit 1; }
+
+  step "Sign and pack Loop.ipa"
+  LOOP_DIR="$SRC/Loop" "$HERE/sign-loop.sh" "$APP" "$OUT/Loop.ipa"
+
+  step "Outputs"
+  ls -lh "$OUT"
+  echo "The signed app: $OUT/Loop.ipa"
+  device_warning end
+  exit 0
+fi
 
 step "Build (scheme $SCHEME, simulator; the first build takes several minutes)"
 rm -f "$OUT/Loop.app.tar.gz"   # a result from an earlier run must not pass for this one's
