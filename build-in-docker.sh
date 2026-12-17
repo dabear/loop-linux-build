@@ -1,36 +1,73 @@
 #!/usr/bin/env bash
 # On a Linux computer with Docker: build Loop in a container, results in ./out. Nothing is installed on the host and
-# no sudo is needed (your user must be able to run docker).
+# no sudo is needed (your user must be able to run docker). Needs no terminal, so it also runs in CI.
 #
 #   XCODE_SRC / XCODE_FROM  where the iOS SDK comes from; see find-xcode.sh (searched automatically)
 #   LOOP_REF    LoopWorkspace branch or tag (default dev)
 #   BUILD_ONLY  1 (default): build only, the app lands in out/Loop.app.tar.gz; 0: also run it in the simulator
 #               in the container
+#   LOOP_REPO, SCHEME, BUILD_SETTINGS, RUNTIME_BUILD, SIM_VER, SIM_SHA256, SWIFT_VER, PHONE, MODEL: passed to the
+#               container when set (see README, Settings you can change)
+# Exits non-zero when the build fails or produces no app.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
-. "$HERE/find-xcode.sh"
-resolve_xcode || { echo "no Xcode found: put Xcode.xip in ~/Downloads, or set XCODE_SRC or XCODE_FROM=user@mac" >&2; exit 1; }
-XCODE_DIR="$(cd "$(dirname "$XCODE_SRC")" && pwd)"
-XCODE_NAME="$(basename "$XCODE_SRC")"
+OUTDIR="$HERE/out"
+NAME=loop-linux-build      # image and container
+VOLUME=loop-linux-home     # downloads and toolchain, kept between runs
+die() { echo "error: $*" >&2; exit 1; }
 step() { printf '\n== %s\n' "$*"; }
 
+# Preflight: Docker usable, CPU, disk. Before anything big is downloaded.
+command -v docker >/dev/null || die "Docker is not installed. Install it (https://docs.docker.com/engine/install/),
+  or build without Docker: NATIVE=1 (README, Option C)."
+if ! err="$(docker info 2>&1 >/dev/null)"; then
+  case "$err" in
+    *"permission denied"*) die "your user may not use Docker. Run: sudo usermod -aG docker \$USER
+  then log out and in again (or restart), and run this again." ;;
+    *) die "Docker is not running or not reachable: ${err%%$'\n'*}
+  Start it, for example: sudo systemctl start docker" ;;
+  esac
+fi
+. "$HERE/find-xcode.sh"
+preflight "$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || echo /var/lib/docker)" 60
+resolve_xcode || die "no Xcode found: put Xcode.xip in ~/Downloads, or set XCODE_SRC=/path/to/Xcode.xip
+  or XCODE_FROM=user@mac (README, What you need)"
+XCODE_NAME="$(basename "$XCODE_SRC")"
+
+step "Docker image (the first time: a few minutes)"
 # --network host: Docker's bridge network can be far slower than the host's (seen behind a VPN).
-step "Docker image"
-docker build -q --network host -t loop-linux-build "$HERE" >/dev/null
+docker build -q --network host -t "$NAME" "$HERE" >/dev/null
 
-step "Setup and build in the container (finished setup steps are kept in the volume loop-linux-home)"
-docker rm -f loop-linux-build >/dev/null 2>&1 || true
-# --privileged: the simulator tool uses user namespaces.
-docker run -d --name loop-linux-build --privileged --network host \
-  -v loop-linux-home:/home/builder -v "$XCODE_DIR:/xcode:ro" \
+step "Setup and build in the container (the first run can take 30 minutes or more; later runs reuse the volume $VOLUME)"
+echo "   Only progress lines are shown here; the full log is saved to out/container.log at the end."
+docker rm -f "$NAME" >/dev/null 2>&1 || true   # a container left over from an earlier run
+# Results from an earlier run must not pass for this run's.
+rm -f "$OUTDIR"/{Loop.app.tar.gz,build.log,container.log,revision.txt,app.log,loop-running.png}
+# --privileged: the simulator tool uses user namespaces. It gives the container full access to this computer, so only
+# this project's scripts run in it. Only Xcode itself is mounted, read-only.
+docker run -d --name "$NAME" --privileged --network host \
+  -v "$VOLUME:/home/builder" \
+  --mount "type=bind,src=$XCODE_SRC,dst=/xcode/$XCODE_NAME,readonly" \
   -e XCODE_SRC="/xcode/$XCODE_NAME" -e LOOP_REF="${LOOP_REF:-dev}" -e BUILD_ONLY="${BUILD_ONLY:-1}" \
-  loop-linux-build >/dev/null
-docker logs -f loop-linux-build 2>&1 | grep --line-buffered -E '^== |^  fix:|BUILD (SUCCEEDED|FAILED)|built in|error:|FAIL' || true
-status="$(docker wait loop-linux-build)"
+  -e LOOP_REPO -e SCHEME -e BUILD_SETTINGS -e RUNTIME_BUILD -e SIM_VER -e SIM_SHA256 -e SWIFT_VER -e PHONE -e MODEL \
+  "$NAME" >/dev/null
+# Stop the container too when this script is interrupted (Ctrl-C, or a cancelled CI job).
+trap 'echo; echo "stopping the build container"; docker stop -t 5 "$NAME" >/dev/null 2>&1; exit 130' INT TERM
+# The filter only decides what is shown; the build's result comes from `docker wait` below.
+docker logs -f "$NAME" 2>&1 | grep --line-buffered -E '^== |^!! |^  fix:|BUILD (SUCCEEDED|FAILED)|built in|error:|FAIL|No space left' || true
+status="$(docker wait "$NAME")"
+trap - INT TERM
 
-step "Results in $HERE/out"
-mkdir -p "$HERE/out"
-docker cp loop-linux-build:/home/builder/loop-build-out/. "$HERE/out/" 2>/dev/null || true
-ls -lh "$HERE/out"
-[ "$status" = 0 ] || { echo "the container exited with $status; the full log: docker logs loop-linux-build (the build part is also in out/build.log)" >&2; exit "$status"; }
-echo "Run it in Apple's Simulator on a Mac: ./run-in-apple-simulator.sh out/Loop.app.tar.gz"
+step "Results in $OUTDIR"
+mkdir -p "$OUTDIR"
+docker logs "$NAME" >"$OUTDIR/container.log" 2>&1 || true
+docker cp "$NAME:/home/builder/loop-build-out/." "$OUTDIR/" 2>/dev/null || true
+ls -lh "$OUTDIR"
+if [ "$status" != 0 ]; then
+  echo; echo "Last lines of the log:"; tail -n 25 "$OUTDIR/container.log" || true
+  echo "error: the build stopped (exit $status). Full log: $OUTDIR/container.log (and build.log if the build started)" >&2
+  exit "$status"
+fi
+[ -s "$OUTDIR/Loop.app.tar.gz" ] || die "the container finished but $OUTDIR/Loop.app.tar.gz is missing; see $OUTDIR/container.log"
+echo "Done: $OUTDIR/Loop.app.tar.gz"
+echo "Run it in Apple's Simulator on a Mac: copy it there and run ./run-in-apple-simulator.sh Loop.app.tar.gz"

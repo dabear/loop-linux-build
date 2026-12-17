@@ -21,8 +21,10 @@ OUT="${OUT:-$HOME/loop-build-out}"
 # Build settings passed to the build; defaults match Loop's own minimums (docs/BLOCKERS.md #13).
 # MAIN_APP_BUNDLE_IDENTIFIER: Loop builds it from your Apple team ID, empty here (it would give "com..loopkit").
 BUILD_SETTINGS="${BUILD_SETTINGS:-IPHONEOS_DEPLOYMENT_TARGET=17.6 WATCHOS_DEPLOYMENT_TARGET=10.6 MAIN_APP_BUNDLE_IDENTIFIER=com.linuxbuild.loopkit}"
-SIM="${SIM:-$HOME/sim/squashfs-root/AppRun}"
-. "$HOME/.loop-linux-env"   # written by setup-linux.sh: Swift (on arm64) and the plutil stand-in
+SIM="${SIM:-${SIM_DIR:-$HOME/sim}/squashfs-root/AppRun}"
+[ -f "$HOME/.loop-linux-env" ] && [ -x "$SIM" ] || { echo "the setup is not done yet: run setup-linux.sh first" >&2; exit 1; }
+# shellcheck source=/dev/null # written by setup-linux.sh: Swift (on arm64) and the plutil stand-in
+. "$HOME/.loop-linux-env"
 
 # Device commands name the phone explicitly; otherwise they act on the default device.
 phone() { "$SIM" --phone "$PHONE" "$@"; }
@@ -33,31 +35,38 @@ step "Source: $LOOP_REPO @ $LOOP_REF"
 if [ ! -d "$SRC/.git" ]; then
   git clone --branch "$LOOP_REF" --recurse-submodules "$LOOP_REPO" "$SRC"
 else
-  git -C "$SRC" fetch --quiet origin "$LOOP_REF"
-  git -C "$SRC" checkout --quiet --detach FETCH_HEAD
-  git -C "$SRC" submodule update --init --recursive --quiet
+  # Fetch from LOOP_REPO itself, so a changed LOOP_REPO takes effect. --force: loop-fixes.sh and the build change
+  # tracked files, which would otherwise make the update fail once Loop changes those files.
+  if [ -n "$(git -C "$SRC" status --porcelain --ignore-submodules=none)" ]; then
+    echo "   Replacing changed files in $SRC (normally the last run's fixes; to build your own changes, use LOOP_REPO)"
+  fi
+  git -C "$SRC" fetch --quiet "$LOOP_REPO" "$LOOP_REF"
+  git -C "$SRC" checkout --quiet --force --detach FETCH_HEAD
+  git -C "$SRC" submodule update --init --recursive --force --quiet
 fi
 git -C "$SRC" log -1 --format='%h %s' | tee "$OUT/revision.txt"
 
 step "Linux fixes to Loop's source"
 "$(cd "$(dirname "$0")" && pwd)/loop-fixes.sh" "$SRC"
 
-step "Build (scheme $SCHEME, simulator)"
+step "Build (scheme $SCHEME, simulator; the first build takes several minutes)"
+rm -f "$OUT/Loop.app.tar.gz"   # a result from an earlier run must not pass for this one's
 start=$(date +%s)
 # shellcheck disable=SC2086 # BUILD_SETTINGS is a list of KEY=VALUE words
 if ! XCODE_SCHEME="$SCHEME" "$SIM" dev build "$SRC" $BUILD_SETTINGS 2>&1 | tee "$OUT/build.log"; then
   echo "BUILD FAILED after $(( $(date +%s) - start )) s; see $OUT/build.log" >&2
   exit 1
 fi
-APP="$(grep -E '\.app$' "$OUT/build.log" | tail -1)"
+APP="$(grep -E '\.app$' "$OUT/build.log" | tail -1)" || APP=""   # no match must reach the message below
 echo "built in $(( $(date +%s) - start )) s: $APP"
-[ -d "$APP" ] || { echo "no .app found in the build log" >&2; exit 1; }
+[ -n "$APP" ] && [ -d "$APP" ] || { echo "no .app found in the build log; see $OUT/build.log" >&2; exit 1; }
 
 tar -czf "$OUT/Loop.app.tar.gz" -C "$(dirname "$APP")" "$(basename "$APP")"
 if [ "${BUILD_ONLY:-0}" = 1 ]; then
   step "Outputs"
   ls -lh "$OUT"
-  echo "Run it in Apple's Simulator on a Mac: ./run-in-apple-simulator.sh Loop.app.tar.gz"
+  echo "The app: $OUT/Loop.app.tar.gz"
+  echo "Run it in Apple's Simulator on a Mac: copy it there and run ./run-in-apple-simulator.sh Loop.app.tar.gz"
   exit 0
 fi
 

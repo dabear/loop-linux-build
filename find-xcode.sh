@@ -1,6 +1,9 @@
-# Sourced by run-on-linux.sh and build-in-docker.sh: sets XCODE_SRC to an Xcode.app or Xcode.xip.
+# shellcheck shell=bash
+# Sourced by run-on-linux.sh and build-in-docker.sh: sets XCODE_SRC to an Xcode.app or Xcode.xip, and offers a short
+# preflight check.
 # Order: XCODE_SRC if set; ~/Downloads/Xcode*.xip, ~/xcode/Xcode*.app, ~/Xcode*.app, /opt/Xcode*.app;
 # with XCODE_FROM=user@mac, a copy of that Mac's /Applications/Xcode*.app (over SSH, once).
+# Callers use these functions in `if` / `||`, where `set -e` is off: every step below returns on failure itself.
 find_xcode() {
   local c
   for c in "$HOME"/Downloads/Xcode*.xip "$HOME"/xcode/Xcode*.app "$HOME"/Xcode*.app /opt/Xcode*.app; do
@@ -10,17 +13,45 @@ find_xcode() {
 }
 
 resolve_xcode() {
-  [ -n "${XCODE_SRC:-}" ] && return 0
+  if [ -n "${XCODE_SRC:-}" ]; then
+    [ -e "$XCODE_SRC" ] || { echo "XCODE_SRC=$XCODE_SRC does not exist" >&2; return 1; }
+    case "$XCODE_SRC" in /*) ;; *) XCODE_SRC="$PWD/$XCODE_SRC" ;; esac   # later steps change folder
+    return 0
+  fi
   if XCODE_SRC="$(find_xcode)"; then
     echo "== Xcode: found $XCODE_SRC"
   elif [ -n "${XCODE_FROM:-}" ]; then
     local app
-    app="$(ssh "$XCODE_FROM" 'ls -d /Applications/Xcode*.app | head -1')"
+    app="$(ssh "$XCODE_FROM" 'ls -d /Applications/Xcode*.app 2>/dev/null | head -1' </dev/null)" || app=""
+    [ -n "$app" ] || { echo "could not find /Applications/Xcode*.app on $XCODE_FROM (is SSH working?)" >&2; return 1; }
     echo "== Xcode: copying $app from $XCODE_FROM (about 10 GB, once)"
-    mkdir -p "$HOME/xcode"
-    rsync -a "$XCODE_FROM:$app" "$HOME/xcode/"
+    # Copy into .incoming and move it into place only when complete, so an interrupted copy is resumed, not used.
+    mkdir -p "$HOME/xcode/.incoming" || return 1
+    rsync -a "$XCODE_FROM:$app" "$HOME/xcode/.incoming/" </dev/null || { echo "copying Xcode failed; run again to resume" >&2; return 1; }
+    mv "$HOME/xcode/.incoming/$(basename "$app")" "$HOME/xcode/" || return 1
     XCODE_SRC="$HOME/xcode/$(basename "$app")"
   else
     return 1
   fi
+}
+
+# preflight PATH NEED_GB: CPU type (stops), memory and free disk space on PATH (warns). Before the long downloads.
+preflight() {
+  local arch free_gb mem_gb
+  arch="$(uname -m)"
+  case "$arch" in
+    x86_64|aarch64) echo "== Preflight: CPU $arch" ;;
+    *) echo "This computer's CPU type ($arch) is not supported: x86-64 or arm64 only." >&2; return 1 ;;
+  esac
+  mem_gb="$(awk '/^MemTotal:/ {print int($2 / 1048576)}' /proc/meminfo 2>/dev/null)" || mem_gb=""
+  if [ -n "$mem_gb" ] && [ "$mem_gb" -lt 7 ]; then
+    echo "!! Only about $mem_gb GB of memory; 8 GB is the minimum and 16 GB recommended. The build may fail or be slow."
+  fi
+  free_gb="$(df -Pk "$1" 2>/dev/null | awk 'NR==2 {print int($4 / 1048576)}')" || free_gb=""
+  if [ -n "$free_gb" ] && [ "$free_gb" -lt "$2" ]; then
+    echo "!! Only $free_gb GB free on $1; this needs about $2 GB. Free up space first, or the build may stop part-way."
+  elif [ -n "$free_gb" ]; then
+    echo "== Preflight: $free_gb GB free on $1 (about $2 GB needed)"
+  fi
+  return 0
 }

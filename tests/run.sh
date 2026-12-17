@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2016,SC2034 # test commands are single-quoted on purpose; eval runs them with PLUTIL and PB set
 # Differential tests: Apple's plutil/PlistBuddy vs the stand-ins in ../tools. macOS only (needs Apple's tools).
 # Each case runs the same command on identical copies of a fixture, then compares stdout, stderr,
 # exit status, resulting file format (xml/binary) and resulting content (plutil -convert xml1 -o -).

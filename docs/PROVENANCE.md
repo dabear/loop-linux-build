@@ -1,8 +1,7 @@
 # Provenance check: arm64sim-0.16.0.5-aarch64.AppImage
 
 Checked 2026-12-17, read-only, using only `gh api` and `gh release download` (just SHA256SUMS). I did not download or
-run the AppImage itself. Supporting dumps in this directory: `cmp.json` / `commits.tsv` / `files.tsv` / `added.txt`
-(fork vs x86Sim), `dcmp.json` and `x1..x4.json` (Darling forks), `runs.tsv`, `release.yml`, `build.yml`, `ci.yml`, `ci.sh`.
+run the AppImage itself. The supporting API dumps it was based on are not included in this repository.
 
 ## Verdict: **OK to keep running in a throwaway VM**, with the caveats below
 

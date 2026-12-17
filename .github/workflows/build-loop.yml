@@ -1,0 +1,105 @@
+name: Build Loop
+
+# Builds the Loop iOS app (simulator build) on a GitHub-hosted Linux runner with build-in-docker.sh.
+# Read docs/GITHUB-ACTIONS.md first: it covers the secrets you must set and Apple's license terms.
+
+on:
+  workflow_dispatch:
+    inputs:
+      loop_ref:
+        description: LoopWorkspace branch or tag to build
+        type: string
+        default: dev
+      loop_repo:
+        description: LoopWorkspace git URL
+        type: string
+        default: https://github.com/LoopKit/LoopWorkspace.git
+  # Weekly build, Mondays 05:00 UTC. Uncomment to enable (scheduled runs use the defaults).
+  # schedule:
+  #   - cron: '0 5 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-loop-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      LOOP_REF: ${{ inputs.loop_ref || 'dev' }}
+      LOOP_REPO: ${{ inputs.loop_repo || 'https://github.com/LoopKit/LoopWorkspace.git' }}
+    steps:
+      - name: Check the secrets
+        env:
+          XCODE_XIP_URL: ${{ secrets.XCODE_XIP_URL }}
+        run: |
+          if [ -z "$XCODE_XIP_URL" ]; then
+            echo "::error::Repository secret XCODE_XIP_URL is not set. Add a private download URL for Xcode.xip (Settings > Secrets and variables > Actions). See docs/GITHUB-ACTIONS.md."
+            exit 1
+          fi
+
+      - name: Check out the scripts
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Free disk space
+        run: |
+          echo "Before:"; df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/powershell \
+            /usr/local/share/chromium /opt/microsoft
+          sudo docker image prune --all --force >/dev/null
+          sudo apt-get clean
+          echo "After:"; df -h /
+          avail_gb=$(df --output=avail -BG / | tail -1 | tr -dc '0-9')
+          if [ "$avail_gb" -lt 45 ]; then
+            echo "::warning::Only ${avail_gb} GB free on /; the build needs about 50 GB and may run out of space."
+          fi
+
+      - name: Download Xcode.xip
+        env:
+          XCODE_XIP_URL: ${{ secrets.XCODE_XIP_URL }}
+          XCODE_XIP_SHA256: ${{ secrets.XCODE_XIP_SHA256 }}
+        run: |
+          set -euo pipefail
+          echo "::add-mask::$XCODE_XIP_URL"
+          dir="$RUNNER_TEMP/xcode"
+          mkdir -p "$dir"
+          # Quiet, and the URL is never printed (curl's error lines do not include it).
+          if ! curl --fail --location --silent --show-error --retry 3 --retry-delay 10 \
+                 --output "$dir/Xcode.xip" "$XCODE_XIP_URL"; then
+            echo "::error::Downloading Xcode.xip failed (the URL may have expired). Check the XCODE_XIP_URL secret."
+            exit 1
+          fi
+          ls -lh "$dir/Xcode.xip"
+          if [ -n "$XCODE_XIP_SHA256" ]; then
+            echo "$XCODE_XIP_SHA256  $dir/Xcode.xip" | sha256sum --check --status \
+              || { echo "::error::SHA-256 of Xcode.xip does not match XCODE_XIP_SHA256."; exit 1; }
+            echo "SHA-256 verified."
+          else
+            echo "XCODE_XIP_SHA256 not set: checksum not verified."
+          fi
+          echo "XCODE_SRC=$dir/Xcode.xip" >> "$GITHUB_ENV"
+
+      - name: Build Loop in Docker
+        env:
+          BUILD_ONLY: '1'
+        run: ./build-in-docker.sh
+
+      - name: Upload build output
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: loop-build-${{ github.run_id }}
+          path: |
+            out/Loop.app.tar.gz
+            out/build.log
+            out/revision.txt
+            revision.txt
+          if-no-files-found: warn
+          retention-days: 14

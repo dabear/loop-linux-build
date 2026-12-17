@@ -23,6 +23,7 @@ if [ -z "$INPUT" ]; then
   elif [ -d "$OUT/Loop.app" ]; then INPUT="$OUT/Loop.app"
   else die "no app given and neither $OUT/Loop.app.tar.gz nor $OUT/Loop.app exists"; fi
 fi
+INPUT="${INPUT%/}"   # "Loop.app/" (as shell completion writes it) is a .app too
 [ -e "$INPUT" ] || die "app not found: $INPUT"
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/apple-sim.XXXXXX")"

@@ -1,3 +1,7 @@
 .git
 out/
 *.log
+# Xcode or a built app left in this folder would be sent to Docker with every build (many GB)
+**/*.xip
+**/*.app
+**/*.tar.gz

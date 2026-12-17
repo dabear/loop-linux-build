@@ -24,7 +24,10 @@ Problems met while making this work, what caused them and what the scripts now d
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| Package installs in the container crawl (hundreds of KB/s) while the server itself downloads fast | Docker's bridge network, for example behind a VPN interface with a smaller MTU | `build-on-server.sh` uses `--network host` for both `docker build` and `docker run` |
+| Package installs in the container crawl (hundreds of KB/s) while the server itself downloads fast | Docker's bridge network, for example behind a VPN interface with a smaller MTU | `build-in-docker.sh` (also used by `build-on-server.sh`) uses `--network host` for both `docker build` and `docker run` |
+| `error: your user may not use Docker` | your user is not in the `docker` group | `sudo usermod -aG docker $USER`, log out and in again, run it again |
+| `error: Docker is not running or not reachable` | the Docker service is stopped | `sudo systemctl start docker` (or start Docker Desktop) |
+| A run fails in setup after updating these scripts | leftovers from an older version in the volume | `docker volume rm loop-linux-home` and run again (the setup starts from scratch) |
 | apt downloads at a few hundred KB/s although the network is fast | IPv6 to Ubuntu's archive much slower than IPv4 on that network (measured: 1.7 vs 36 MB/s) | the Dockerfile and `setup-linux.sh` make apt use IPv4 |
 
 ## Building Loop

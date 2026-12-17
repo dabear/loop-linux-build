@@ -1,6 +1,6 @@
 # Ubuntu 26.04 image that sets up and builds Loop with run-on-linux.sh.
 # Run it with --privileged (the simulator tool uses user namespaces) and a volume on /home/builder, so the 30 GB of
-# downloads and toolchain survive between runs. See README.md, "Option C: Docker".
+# downloads and toolchain survive between runs. build-in-docker.sh does both; see README.md, "Option D".
 # 26.04, not 24.04: xtool needs libimobiledevice 1.4.0 or newer.
 FROM ubuntu:26.04
 ENV DEBIAN_FRONTEND=noninteractive
