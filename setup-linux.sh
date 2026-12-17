@@ -28,7 +28,7 @@ if command -v dnf >/dev/null; then
     xz-devel zlib-ng-compat-devel libcurl-devel sqlite-devel libuuid-devel ncurses-devel usbmuxd libimobiledevice-utils \
     libxml2_2.13 python3.9-libs   # libxml2.so.2 and libpython3.9 for swift.org's Swift and lldb
 elif command -v apt-get >/dev/null; then
-  sudo -E apt-get -o Acquire::ForceIPv4=true update -qq && sudo -E apt-get -o Acquire::ForceIPv4=true install -y -qq libssl3t64 libvulkan1 mesa-vulkan-drivers python3 git curl \
+  sudo -E apt-get -o Acquire::ForceIPv4=true update -qq && sudo -E apt-get -o Acquire::ForceIPv4=true install -y -qq libssl3t64 libvulkan1 mesa-vulkan-drivers python3 python3-venv python3-dev git curl \
     zip rsync build-essential clang librsvg2-bin poppler-utils libheif-examples libimobiledevice-dev libssl-dev \
     liblzma-dev zlib1g-dev libcurl4-openssl-dev libsqlite3-dev uuid-dev libncurses-dev usbmuxd libimobiledevice-utils
   # libxml2.so for swift.org's Swift: libxml2-16 on Ubuntu 26.04+, libxml2 before

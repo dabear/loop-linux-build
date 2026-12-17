@@ -32,5 +32,5 @@ step "Results in $HERE/out"
 mkdir -p "$HERE/out"
 docker cp loop-linux-build:/home/builder/loop-build-out/. "$HERE/out/" 2>/dev/null || true
 ls -lh "$HERE/out"
-[ "$status" = 0 ] || { echo "the container exited with $status; see out/build.log" >&2; exit "$status"; }
+[ "$status" = 0 ] || { echo "the container exited with $status; the full log: docker logs loop-linux-build (the build part is also in out/build.log)" >&2; exit "$status"; }
 echo "Run it in Apple's Simulator on a Mac: ./run-in-apple-simulator.sh out/Loop.app.tar.gz"
