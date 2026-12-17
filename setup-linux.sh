@@ -27,16 +27,30 @@ if command -v dnf >/dev/null; then
     xz-devel zlib-ng-compat-devel libcurl-devel sqlite-devel libuuid-devel ncurses-devel usbmuxd libimobiledevice-utils \
     libxml2_2.13 python3.9-libs   # libxml2.so.2 and libpython3.9 for swift.org's Swift and lldb
 elif command -v apt-get >/dev/null; then
-  sudo apt-get update -qq && sudo apt-get install -y -qq libssl3t64 libvulkan1 mesa-vulkan-drivers python3 git curl \
+  sudo -E apt-get update -qq && sudo -E apt-get install -y -qq libssl3t64 libvulkan1 mesa-vulkan-drivers python3 git curl \
     zip rsync build-essential clang librsvg2-bin poppler-utils libheif-examples libimobiledevice-dev libssl-dev libxml2 \
     liblzma-dev zlib1g-dev libcurl4-openssl-dev libsqlite3-dev uuid-dev libncurses-dev usbmuxd libimobiledevice-utils
 fi
 
+export DEBIAN_FRONTEND=noninteractive
+
 # Loop's build scripts use bash syntax but run as /bin/sh (docs/BLOCKERS.md #1).
-case "$(readlink -f /bin/sh)" in
-  */bash) ;;
-  *) echo "/bin/sh is $(readlink -f /bin/sh), not bash: Loop's build scripts need bash (on Debian/Ubuntu: sudo dpkg-reconfigure dash, answer No)" >&2; exit 1 ;;
-esac
+if [ "$(basename "$(readlink -f /bin/sh)")" != bash ]; then
+  step "/bin/sh -> bash"
+  if command -v debconf-set-selections >/dev/null; then
+    echo "dash dash/sh boolean false" | sudo debconf-set-selections
+    sudo dpkg-reconfigure -f noninteractive dash
+  fi
+  [ "$(basename "$(readlink -f /bin/sh)")" = bash ] || sudo ln -sf bash /bin/sh
+fi
+
+# Ubuntu 24.04+ blocks unprivileged user namespaces, which the simulator uses; lift that instead of a password prompt.
+if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ] && \
+   [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" = 1 ]; then
+  step "Allow unprivileged user namespaces (Ubuntu AppArmor default)"
+  echo "kernel.apparmor_restrict_unprivileged_userns=0" | sudo tee /etc/sysctl.d/60-loop-linux-build-userns.conf >/dev/null
+  sudo sysctl -q -p /etc/sysctl.d/60-loop-linux-build-userns.conf
+fi
 
 step "Simulator tool $SIM_REPO $SIM_VER"
 mkdir -p "$SIM_DIR"; cd "$SIM_DIR"
@@ -84,6 +98,9 @@ step "Apple's simulator parts and the iOS SDK from $XCODE_SRC"
 "$SIM" ctl xip applesim "$XCODE_SRC" || echo "applesim: optional, continuing"
 "$SIM" dev setup || echo "dev setup: exits non-zero until the SDK below is installed, continuing"
 "$SIM" dev setup sdk --xip "$XCODE_SRC"
+
+step "Swift Build (Xcode projects and workspaces need it)"
+"$SIM" dev setup swiftbuild
 
 step "Check"
 "$SIM" check || true

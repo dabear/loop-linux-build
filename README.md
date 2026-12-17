@@ -52,6 +52,7 @@ This repository adds only what was missing to make that work for Loop:
 |---|---|
 | `setup-linux.sh` | Prepares a Linux machine: packages, the simulator tool, the iOS runtime, Swift, the iOS SDK |
 | `build-loop.sh` | Gets Loop's source, builds it, starts a simulated iPhone, installs and launches Loop, takes a screenshot |
+| `run-on-linux.sh` | On a Linux computer: runs the two scripts below in one go, unattended |
 | `run-in-lima.sh` | On a Mac: creates a Fedora Linux VM with [Lima](https://lima-vm.io) and runs the two scripts in it |
 | `tools/plutil`, `tools/PlistBuddy` | Small Python stand-ins for two macOS tools that Loop's build scripts call |
 | `tests/run.sh` | Compares the stand-ins with Apple's real tools (run on a Mac) |
@@ -85,7 +86,7 @@ computer.
    git clone https://github.com/dabear/loop-linux-build.git
    cd loop-linux-build
    ```
-4. **Run it:**
+4. **Run it** (one command, no questions):
    ```sh
    ./run-in-lima.sh
    ```
@@ -102,26 +103,22 @@ To remove everything: `limactl delete --force iossim`.
 
 ## Option B: on a Linux computer
 
-1. **Install git**, then get this repository:
+1. **Get this repository:**
    ```sh
    git clone https://github.com/dabear/loop-linux-build.git
    cd loop-linux-build
    ```
-2. **Make `/bin/sh` bash** (Debian and Ubuntu only; Loop's build scripts need it):
-   ```sh
-   sudo dpkg-reconfigure dash     # answer "No"
-   ```
-3. **Copy Xcode over** from a Mac (`/Applications/Xcode.app`) or download `Xcode.xip` (see
+2. **Make Xcode available:** copy `/Applications/Xcode.app` from a Mac, or download `Xcode.xip` (see
    [What you need](#what-you-need)).
-4. **Set up** (asks for your password once, for packages):
+3. **Run it** (one command, no questions; `sudo` asks for your password once unless it is passwordless):
    ```sh
-   XCODE_SRC=~/Downloads/Xcode_27.xip ./setup-linux.sh
+   XCODE_SRC=~/Downloads/Xcode_27.xip ./run-on-linux.sh
    ```
-5. **Build and run Loop:**
-   ```sh
-   ./build-loop.sh
-   ```
-6. **Look at the result** in `~/loop-build-out/`.
+4. **Look at the result** in `~/loop-build-out/`.
+
+On Debian and Ubuntu the setup switches `/bin/sh` to bash (Loop's build scripts need it), and on Ubuntu 24.04+ it
+allows unprivileged user namespaces (the simulator needs them). Both are done without prompts; see
+[What each script does](#what-each-script-does).
 
 ## What each script does
 
@@ -129,7 +126,8 @@ To remove everything: `limactl delete --force iossim`.
 
 Safe to run again: it skips what is already done.
 
-1. Checks that `/bin/sh` is bash.
+1. Makes `/bin/sh` bash if it is not (Debian/Ubuntu: `dash` is switched off through debconf, no prompt).
+   On Ubuntu 24.04+ it also allows unprivileged user namespaces, with a file in `/etc/sysctl.d/`.
 2. Installs system packages with `dnf` or `apt-get`: OpenSSL 3, Vulkan (with Mesa's CPU renderer), compilers, and the
    libraries swift.org's Swift and the simulator tool need.
 3. Downloads the simulator tool's AppImage from its GitHub release, **checks its SHA-256** against the release's
@@ -175,9 +173,9 @@ Set these as environment variables before a script, for example `LOOP_REF=main .
 | System packages | yes | not yet | not yet | not yet |
 | Simulator tool download and checksum | yes | | | |
 | iOS 27.0 runtime | yes | | | |
-| Swift, xtool, pymobiledevice3 | yes | | | |
-| iOS SDK from Xcode.app | in progress | | | |
-| Loop builds | not yet | | | |
+| Swift, xtool, pymobiledevice3, Swift Build | yes | | | |
+| iOS SDK from Xcode.app | yes | | | |
+| Loop builds | in progress | | | |
 | Loop launches in the simulator | not yet | | | |
 
 The `plutil` and `PlistBuddy` stand-ins match Apple's tools on 124 test cases (`tests/run.sh`, run on a Mac).
