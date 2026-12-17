@@ -13,11 +13,12 @@ case "$(uname -m)" in
   aarch64) SIM_REPO=arm64sim/arm64sim; SIM_VER="${SIM_VER:-v0.16.0.5}"; ASSET="arm64sim-${SIM_VER#v}-aarch64.AppImage" ;;
   x86_64)  SIM_REPO=x86sim/x86sim;     SIM_VER="${SIM_VER:-v0.17.0}";   ASSET="x86sim-${SIM_VER#v}-x86_64.AppImage" ;;
 esac
-# SHA-256 of the default arm64 release asset (docs/PROVENANCE.md), checked on top of the release's own SHA256SUMS,
-# which comes from the same place as the download. No pin for x86Sim yet: set SIM_SHA256 to add one.
-if [ "${ASSET:-}" = arm64sim-0.16.0.5-aarch64.AppImage ]; then
-  SIM_SHA256="${SIM_SHA256:-0e6e8ce8f8e141a57132dab63714ca6301a76264f50aed6ddd45e4b13c42d295}"
-fi
+# SHA-256 of the pinned releases (docs/VERSIONS.md), checked on top of the release's own SHA256SUMS, which comes from
+# the same place as the download. Another SIM_VER needs its own SIM_SHA256.
+case "${ASSET:-}" in
+  arm64sim-0.16.0.5-aarch64.AppImage) SIM_SHA256="${SIM_SHA256:-0e6e8ce8f8e141a57132dab63714ca6301a76264f50aed6ddd45e4b13c42d295}" ;;
+  x86sim-0.17.0-x86_64.AppImage)      SIM_SHA256="${SIM_SHA256:-062efce75951d68cb22ee7e0d739a4c9eddebea075787af0a09dfaccdeb56ee2}" ;;
+esac
 
 fetch_sim() {
   [ "$(uname -s)" = Linux ] && [ -n "$SIM_REPO" ] || {

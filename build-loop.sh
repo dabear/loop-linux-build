@@ -3,6 +3,7 @@
 # Run setup-linux.sh once first. Rerunnable: it updates the checkout and rebuilds.
 #
 #   LOOP_WORKSPACE  git URL of LoopWorkspace (default LoopKit's)
+#   LOOP_COMMIT  optional exact commit of the workspace to build (default: the branch's latest)
 #   LOOP_BRANCH   branch or tag to build (default dev)
 #   SRC        checkout folder (default ~/src/LoopWorkspace)
 #   SCHEME     Xcode scheme (default LoopWorkspace)
@@ -45,6 +46,12 @@ else
   fi
   git -C "$SRC" fetch --quiet "$LOOP_WORKSPACE" "$LOOP_BRANCH"
   git -C "$SRC" checkout --quiet --force --detach FETCH_HEAD
+  git -C "$SRC" submodule update --init --recursive --force --quiet
+fi
+if [ -n "${LOOP_COMMIT:-}" ]; then
+  # An exact commit of the workspace (for a reproducible rebuild); its submodules follow that commit.
+  git -C "$SRC" fetch --quiet "$LOOP_WORKSPACE" "$LOOP_COMMIT" 2>/dev/null || git -C "$SRC" fetch --quiet "$LOOP_WORKSPACE"
+  git -C "$SRC" checkout --quiet --force --detach "$LOOP_COMMIT" || { echo "error: LOOP_COMMIT $LOOP_COMMIT not found in $LOOP_WORKSPACE" >&2; exit 1; }
   git -C "$SRC" submodule update --init --recursive --force --quiet
 fi
 git -C "$SRC" log -1 --format='%h %s' | tee "$OUT/revision.txt"

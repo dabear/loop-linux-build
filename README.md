@@ -344,9 +344,11 @@ passes the setup and build settings below into the container when they are set.
 | `SIM_VER` | pinned release | setup: simulator tool version |
 | `SIM_SHA256` | pinned for the default arm64 release | setup: expected SHA-256 of the simulator tool's AppImage |
 | `SIM_DIR` | `~/sim` | setup and build: where the simulator tool is unpacked |
-| `SWIFT_VER` | `6.4.3` | setup (arm64): swift.org Swift version |
 | `LOOP_WORKSPACE` | LoopKit's LoopWorkspace | build: git URL (use your fork to build your own changes) |
 | `LOOP_BRANCH` | `dev` | build: branch or tag |
+| `LOOP_COMMIT` | (latest of the branch) | build: an exact LoopWorkspace commit, for a reproducible rebuild |
+| `SWIFT_VER`, `SWIFT_SHA256` | `6.4.3`, pinned | setup: Swift from swift.org and its checksum ([pinned versions](docs/VERSIONS.md)) |
+| `APT_SNAPSHOT` | `20261217T120000Z` | Docker image build argument: Ubuntu's package snapshot |
 | `SCHEME` | `LoopWorkspace` | build: Xcode scheme |
 | `BUILD_SETTINGS` | deployment targets, bundle ID | build: `KEY=VALUE` build settings (replaces the defaults) |
 | `PHONE`, `MODEL` | `loop`, `iPhone 17 Pro` | build: simulated device |
@@ -467,6 +469,8 @@ The `plutil` and `PlistBuddy` stand-ins match Apple's tools on 124 test cases (`
 - **Loop** is MIT-licensed (LoopKit). Its source is cloned from LoopKit, not included here.
 
 ## More documents
+
+- [docs/VERSIONS.md](docs/VERSIONS.md): every pinned version and checksum, and how to update them
 
 - [Troubleshooting](docs/TROUBLESHOOTING.md)
 - [Build Loop with GitHub Actions](docs/GITHUB-ACTIONS.md)

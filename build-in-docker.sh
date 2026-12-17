@@ -53,7 +53,7 @@ docker run -d --name "$NAME" --privileged --network host --ulimit nofile=524288:
   -v "$VOLUME:/home/builder" \
   --mount "type=bind,src=$XCODE_SRC,dst=/xcode/$XCODE_NAME,readonly" \
   -e XCODE_SRC="/xcode/$XCODE_NAME" -e LOOP_BRANCH="${LOOP_BRANCH:-${LOOP_REF:-dev}}" -e BUILD_ONLY="${BUILD_ONLY:-1}" \
-  -e LOOP_WORKSPACE -e SCHEME -e BUILD_SETTINGS -e RUNTIME_BUILD -e SIM_VER -e SIM_SHA256 -e SWIFT_VER -e PHONE -e MODEL \
+  -e LOOP_WORKSPACE -e LOOP_COMMIT -e SCHEME -e BUILD_SETTINGS -e RUNTIME_BUILD -e SIM_VER -e SIM_SHA256 -e SWIFT_VER -e PHONE -e MODEL \
   "$NAME" >/dev/null
 # Stop the container too when this script is interrupted (Ctrl-C, or a cancelled CI job).
 trap 'echo; echo "stopping the build container"; docker stop -t 5 "$NAME" >/dev/null 2>&1; exit 130' INT TERM

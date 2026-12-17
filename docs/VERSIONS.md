@@ -1,0 +1,32 @@
+# Pinned versions
+
+Everything the build downloads is pinned to the version that was verified, with a checksum wherever one exists.
+Verified together on 2026-12-17: a clean Docker build on Ubuntu 26.04 x86-64, the app run in Apple's Simulator.
+
+| What | Pinned to | Where |
+|---|---|---|
+| Docker base image | `ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd` | `Dockerfile` |
+| Ubuntu packages (Docker) | Ubuntu snapshot archive `20261217T120000Z` (`APT::Snapshot`), so apt installs exactly that day's versions | `Dockerfile` (`APT_SNAPSHOT`) |
+| x86Sim (x86-64) | `v0.17.0`, AppImage SHA-256 `062efce75951d68cb22ee7e0d739a4c9eddebea075787af0a09dfaccdeb56ee2` | `fetch-sim.sh` |
+| Arm64Sim (arm64) | `v0.16.0.5`, AppImage SHA-256 `0e6e8ce8f8e141a57132dab63714ca6301a76264f50aed6ddd45e4b13c42d295` | `fetch-sim.sh` |
+| Swift, Ubuntu 26.04 x86-64 | `6.4.3`, SHA-256 `0e408a922a6f00955cbc61ef7a1c40cee3bdbbecb7d50b98ad9aa3b943045613` | `setup-linux.sh` |
+| Swift, Ubuntu 26.04 arm64 | `6.4.3`, SHA-256 `5113532a8a9a915fb492c070270ae56eec9e2519f25f94e4742514320a8276b4` | `setup-linux.sh` |
+| Swift, Fedora arm64 (UBI 9 build) | `6.4.3`, SHA-256 `49b07ec01f262f6f981cb8efd24dfa2fdb972746cdfa4edb8ebd9d4e4ec4b780` | `setup-linux.sh` |
+| iOS simulator runtime | iOS 27.0, build `24A434` (only for simulator runs on Linux) | `setup-linux.sh` (`RUNTIME_BUILD`) |
+| Xcode (for the iOS SDK) | 27.0 (`27A266a`) | `get-xcode.sh` (`XCODE_VERSION`), workflows |
+| x86Sim's own parts (xtool, its Swift compiler changes, pymobiledevice3, Swift Build) | pinned by x86Sim per release, so fixed by the release above | x86Sim's `tools/dev/pins.toml` |
+| GitHub Actions | `actions/checkout`, `actions/cache`, `actions/upload-artifact` by commit SHA (their v4 on 2026-12-17) | `.github/workflows/*.yml` |
+
+**Loop itself** follows `LOOP_BRANCH` (default `dev`), so recurring builds get Loop's latest changes. For an exact
+rebuild, set `LOOP_COMMIT`. Last LoopWorkspace commit verified with these versions: `b5bcc62` ("Update submodules to
+dev (#626)").
+
+## Updating a pin
+
+1. Change one pin at a time (the version and its checksum together), never only the version.
+2. Get the checksum from the publisher (`SHA256SUMS` of the release, or download the file and `sha256sum` it) and,
+   for Swift, check the `.sig` signature swift.org publishes next to each download.
+3. Run a clean build (`docker volume rm loop-linux-home` first) and run the app in Apple's Simulator.
+4. Update this file, with the date.
+
+Native setups (not Docker) install system packages from the host's own package archive, which is not pinned.
