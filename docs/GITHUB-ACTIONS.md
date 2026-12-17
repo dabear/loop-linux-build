@@ -177,7 +177,9 @@ organization's **Packages** if you like.
 
 The image holds Ubuntu's packages and this project's scripts: no Apple software and no secrets (Xcode is mounted at run
 time). Its visibility follows GitHub's rules for packages (a package published from a workflow is linked to the
-repository); a public image is harmless, but you can make it private under the package's settings. On your own computer
+repository). **Keep it public**: public packages cost nothing, while a private one counts against your account's
+storage (the image is 2 to 3 GB). Check with `docker pull ghcr.io/<owner>/loop-linux-build:<tag>` while logged
+out, or under the package's settings. On your own computer
 nothing changes: `build-in-docker.sh` builds the image itself unless you set `LOOP_IMAGE`.
 
 ## Or: your own URL

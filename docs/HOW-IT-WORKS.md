@@ -66,6 +66,13 @@ phone. Booting a phone in a container, and Loop's tests under x86Sim, have not b
 
 ## What is verified
 
+Verified on GitHub on 2026-12-17 ([run 1](https://github.com/dabear/loop-linux-build/actions/runs/50142385350),
+[run 2](https://github.com/dabear/loop-linux-build/actions/runs/50143526241)): "1 · Get Xcode" took Xcode 27.0
+(27A266a) from GitHub's `xcode-27` macOS runner, checked it is Apple's (Gatekeeper, signature chain to Apple Root CA,
+team 59GAB85EFG) and cached it (2.4 GB) in about 5 minutes, with no Apple ID; "2 · Build Loop" built Loop on a standard
+Linux runner in Docker (354 s for Loop itself) and the downloaded app ran in Apple's Simulator on a Mac. Both are free in
+a public repository.
+
 | Step | Fedora 45 arm64 (Lima VM on Apple silicon) | Ubuntu 26.04 x86-64 (Docker) | Debian 13 |
 |---|---|---|---|
 | System packages | yes | yes | too old: libimobiledevice 1.3.0 |
