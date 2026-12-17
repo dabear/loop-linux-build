@@ -13,7 +13,7 @@ Verified together on 2026-12-17: a clean Docker build on Ubuntu 26.04 x86-64, th
 | Swift, Ubuntu 26.04 arm64 | `6.4.3`, SHA-256 `5113532a8a9a915fb492c070270ae56eec9e2519f25f94e4742514320a8276b4` | `setup-linux.sh` |
 | Swift, Fedora arm64 (UBI 9 build) | `6.4.3`, SHA-256 `49b07ec01f262f6f981cb8efd24dfa2fdb972746cdfa4edb8ebd9d4e4ec4b780` | `setup-linux.sh` |
 | iOS simulator runtime | iOS 27.0, build `24A434` (only for simulator runs on Linux) | `setup-linux.sh` (`RUNTIME_BUILD`) |
-| Xcode (for the iOS SDK) | 27.0 (`27A266a`) | `get-xcode.sh` (`XCODE_VERSION`), workflows |
+| Xcode (for the iOS SDK) | 27.0 (`27A266a`); other versions in [the table below](#xcode-builds) | `get-xcode.sh` (`XCODE_VERSION`), workflows, `.github/scripts/xcode-app.sh` |
 | x86Sim's own parts (xtool, its Swift compiler changes, pymobiledevice3, Swift Build) | pinned by x86Sim per release, so fixed by the release above | x86Sim's `tools/dev/pins.toml` |
 | GitHub Actions | `actions/checkout`, `actions/cache`, `actions/upload-artifact` by commit SHA (their v4 on 2026-12-17) | `.github/workflows/*.yml` |
 | Docker image on GitHub Actions | `ghcr.io/<owner>/loop-linux-build:<tag>`, the tag a hash of the `Dockerfile`, `*.sh` and `tools/` (so it follows the pins above) | `.github/scripts/loop-image.sh` |
@@ -23,6 +23,23 @@ Verified together on 2026-12-17: a clean Docker build on Ubuntu 26.04 x86-64, th
 and records the exact commit in `revision.txt` and in the app's build details. For an exact rebuild, set
 `LOOP_COMMIT`. Last LoopWorkspace commit verified with these versions: `b5bcc62` ("Update submodules to
 dev (#626)").
+
+## Xcode builds
+
+**1 · Get Xcode** (source `github-macos-runner`) takes Xcode from GitHub's macOS runner (label `xcode-27`, image
+"macOS 27") only if its build number (`ProductBuildVersion` in `Contents/version.plist`) is the one below. Another
+build, or a version not in the table, stops the run. Build Loop uses the same table for the cache key
+`xcode-app-<version>-<build>`.
+
+| Xcode | Build | On the runner |
+|---|---|---|
+| **27.0** (pinned, the default) | `27A266a` | `/Applications/Xcode_27.app` |
+| 27.1 | `27A9275` | `/Applications/Xcode_27.1.app` (the runner's default Xcode) |
+| 27.2 | `27B52` | |
+| 27.3 | `27C47` | |
+
+The table is in `.github/scripts/xcode-app.sh` (`pinned_build_for`); change both together. Only 27.0 has been
+verified with the build; the others are there so a run with them stops at a clear check rather than with a wrong Xcode.
 
 ## Updating a pin
 

@@ -4,8 +4,8 @@ Two workflows, in the **Actions** tab of your copy of this repository:
 
 | Workflow | When | What it does |
 |---|---|---|
-| **1 · Get Xcode (one time)** (`.github/workflows/get-xcode.yml`) | by hand, once; again only when Build Loop says so | downloads Xcode.xip from Apple with your Apple ID and keeps it in the repository's GitHub Actions cache |
-| **2 · Build Loop** (`.github/workflows/build-loop.yml`) | by hand, and on its own every 3 days | builds Loop with that Xcode.xip and gives you `Loop.app.tar.gz` as a download |
+| **1 · Get Xcode (one time)** (`.github/workflows/get-xcode.yml`) | by hand, once; again only when Build Loop says so | puts Xcode in the repository's GitHub Actions cache: by default the Xcode installed on GitHub's macOS runner (no Apple ID), or Xcode.xip downloaded from Apple with your Apple ID |
+| **2 · Build Loop** (`.github/workflows/build-loop.yml`) | by hand, and on its own every 3 days | builds Loop with that Xcode and gives you `Loop.app.tar.gz` as a download |
 
 Build Loop runs `build-in-docker.sh`, the same script you would run on your own Linux computer. Instead of the cache,
 Xcode.xip can also come from your own private download URL ([Or: your own URL](#or-your-own-url)). Build Loop itself
@@ -13,9 +13,9 @@ never uses Apple ID secrets and never signs in to Apple.
 
 > **License caveat. Read this first.** Apple's Xcode and iOS SDK license (the
 > [Xcode and Apple SDKs Agreement](https://www.apple.com/legal/sla/docs/xcode.pdf)) allows their use on Apple-branded
-> computers. These workflows download Xcode.xip and use the iOS SDK on GitHub's Linux machines, which is outside those
-> terms. This project does not give legal advice and does not decide this for you: read Apple's license and decide for
-> yourself whether you may do this. Do not share the Xcode.xip or the SDK with others.
+> computers. These workflows use the iOS SDK on GitHub's Linux machines, which is outside those terms, whichever way
+> Xcode got into the cache. This project does not give legal advice and does not decide this for you: read Apple's
+> license and decide for yourself whether you may do this. Do not share Xcode or the SDK with others.
 
 > **Not for dosing.** A simulator build is for development and testing only, not for real diabetes management. Every
 > build is made with a toolchain that neither Apple nor LoopKit has validated: test it before you rely on it. This is
@@ -23,13 +23,57 @@ never uses Apple ID secrets and never signs in to Apple.
 > opt-in with their own warning: [Signed builds for a real iPhone](#signed-builds-for-a-real-iphone).
 
 > **Public repositories.** Anyone can download the artifacts (the built app and its logs) of a public repository's
-> runs. The cache is not public, but workflows started by pull requests can read it, also those from forks; that is
-> why neither workflow ever runs on pull requests. Do not add a `pull_request` trigger. For device builds use a
-> private repository ([below](#signed-builds-for-a-real-iphone)).
+> runs. The cache is not public: only this repository's workflows can read it. But workflows started by pull
+> requests can too, also those from forks; that is why neither workflow ever runs on pull requests. Do not add a
+> `pull_request` trigger. For device builds use a private repository ([below](#signed-builds-for-a-real-iphone)).
 
-## Get Xcode with your Apple ID (one time)
+## Get Xcode from GitHub's macOS runner (one time, the default)
 
-**1 · Get Xcode (one time)** runs only when you start it. It signs in to Apple with x86Sim's own sign-in
+GitHub's macOS runner with the label `xcode-27` (image "macOS 27") has Xcode installed: 27.0 at
+`/Applications/Xcode_27.app`, also 27.1 (its default), 27.2 and 27.3. LoopKit's own LoopWorkspace build uses this
+runner too. **1 · Get Xcode (one time)** copies the pinned one into the cache. No Apple ID, no secrets.
+
+1. **Actions** tab > **1 · Get Xcode (one time)** > **Run workflow**, on the default branch:
+   - `source`: `github-macos-runner` (the default)
+   - `xcode_version`: `27.0` (the default; others only if they are in the [table of builds](VERSIONS.md#xcode-builds))
+   - `accept_apple_terms`: tick it only if you have read Apple's agreement and accept it (see the caveat above).
+     Without it the run stops and saves nothing.
+2. When it is done, run **2 · Build Loop** with the same `xcode_version`.
+
+What the run does, on the macOS runner (`.github/scripts/xcode-app.sh`):
+
+1. If the cache already has the entry (exact key), it stops: nothing to do.
+2. Finds the Xcode for `xcode_version` and checks that its build (`ProductBuildVersion` in `Contents/version.plist`)
+   is the pinned one: `27A266a` for 27.0. Another build stops the run; the message says what it found.
+3. Checks that it is Apple's:
+   - `spctl --assess --type execute -vv` (Gatekeeper) must say `accepted` with `source=Apple`. If Gatekeeper is off on
+     the runner, the run turns it on first (the runner is thrown away afterwards).
+   - `codesign -dvv` must show the identifier `com.apple.dt.Xcode`, the chain *Software Signing* < *Apple Code Signing
+     Certification Authority* < *Apple Root CA*, and `TeamIdentifier=59GAB85EFG` (Apple's team ID for Xcode). The run
+     prints the value it sees; a different one stops it.
+   - Not done: `codesign --verify --deep`, which hashes every file of Xcode and takes too long. `codesign -dvv` reads
+     the signature; it does not re-hash the files.
+4. Packs the whole `Xcode.app` with `tar` (symlinks and permissions kept; zstd if the runner has it, else gzip), writes
+   a `.sha256` file beside it, prints the sizes, and saves both in the cache under `xcode-app-<version>-<build>`, for
+   example `xcode-app-27.0-27A266a` (path `~/xcode-app`).
+
+**Size.** Xcode.app is about 10 GB on disk; the archive is smaller (zstd), and the run stops before saving if it is
+over 9.5 GB, since GitHub's cache holds 10 GB per repository. Nothing is left out: x86Sim's SDK setup always reads the
+iPhoneOS and MacOSX platforms, Loop's watch app needs the watchOS ones, and nothing in x86Sim's documentation shows
+that the other platforms or the documentation are unused. Keep only one Xcode entry: if you also have an old
+`xcode-xip-…` entry, delete it under **Actions > Caches** once Build Loop works with the new one.
+
+**Build Loop** restores this entry first, checks the archive against its SHA-256 and unpacks Xcode.app on the Linux
+runner (after freeing disk space). If it has no such entry, it uses `xcode-xip-<xcode_version>` (Apple ID source),
+then `XCODE_XIP_URL`.
+
+**Cost.** Standard macOS runners are free in public repositories. In private repositories they are billed per minute,
+at a higher rate than Linux runners. This workflow runs once (expect well under an hour; not measured yet), and again
+only when the cache entry is gone.
+
+## Or: get Xcode with your Apple ID (one time)
+
+**1 · Get Xcode (one time)** with `source` set to `apple-id`. It runs only when you start it. It signs in to Apple with x86Sim's own sign-in
 (`get-xcode.sh --docker`, as on your own computer), downloads Xcode.xip and saves it in this repository's GitHub
 Actions cache. If the cache already has that version, it does nothing; it never replaces or deletes a cache entry.
 
@@ -47,6 +91,7 @@ Actions cache. If the cache already has that version, it does nothing; it never 
 
    A code works once and for a few minutes, so start the workflow right away.
 3. **Actions** tab > **1 · Get Xcode (one time)** > **Run workflow**, on the default branch. Fill in:
+   - `source`: `apple-id`
    - `xcode_version`: default `27.0` (matches the default iOS runtime). If Apple lists the release without the `.0`,
      use `27`, and use the same value in Build Loop.
    - `two_factor_code`: the code from step 2. The workflow masks it in the log first thing, and deletes its copy at
@@ -71,12 +116,13 @@ workflows in the repository can read secrets, so use a private repository, or a 
 ## The cache entry's lifetime
 
 GitHub deletes a cache entry that has not been used for **7 days**, and the oldest ones when a repository's caches
-pass 10 GB (Xcode.xip is several GB). Every Build Loop run uses (restores) the entry. So Build Loop runs on its own
+pass 10 GB (Xcode is several GB). Every Build Loop run uses (restores) the entry. So Build Loop runs on its own
 **every 3 days** (days 1, 4, 7, … of each month, 05:17 UTC): that keeps the entry alive with room for a scheduled run
 that GitHub delays or skips. Nothing else is needed; never delete the entry by hand while it works.
 
 When the entry is gone anyway (a pause, schedules turned off, the 10 GB limit), Build Loop stops in its first step with
-"No Xcode … Run the workflow "1 · Get Xcode (one time)" again". Make a new code and run 1 · Get Xcode again.
+"No Xcode … Run the workflow "1 · Get Xcode (one time)" again". Run it again (with `source` `apple-id`, make a new
+code first).
 
 Two things that stop the schedule: GitHub turns off scheduled workflows in a **public** repository after 60 days
 without activity in it (a push, for example); turn it on again under **Actions > 2 · Build Loop**. And schedules run
@@ -90,16 +136,18 @@ Each scheduled run is a full build (see [Time and cost](#time-and-cost)). To tur
 
 Three jobs, one after the other:
 
-1. **Check Xcode and the inputs** (seconds): is `xcode-xip-<xcode_version>` in the cache? If not, and there is no
-   `XCODE_XIP_URL` secret, it stops right here with an error that says to run 1 · Get Xcode again. For a device
-   build: the opt-in.
+1. **Check Xcode and the inputs** (seconds): is `xcode-app-<xcode_version>-<build>` or `xcode-xip-<xcode_version>`
+   in the cache? If neither, and there is no `XCODE_XIP_URL` secret, it stops right here with an error that says to
+   run 1 · Get Xcode again. For a device build: the opt-in.
 2. **Docker image** (seconds, or about 13 minutes when it changed): see [The Docker image](#the-docker-image).
 3. **Build Loop**:
-   1. Restores Xcode.xip from the cache (the exact key; no other version is used) and checks its SHA-256 against the
-      one 1 · Get Xcode recorded right after x86Sim checked Apple's signature (an entry made before this check
-      existed has none and is used as it is). Without a cache entry it downloads Xcode.xip from `XCODE_XIP_URL`.
-   2. Frees disk space (removes Android SDK, .NET, GHC, CodeQL and unused Docker images) to get from about 14 GB to
+   1. Frees disk space (removes Android SDK, .NET, GHC, CodeQL and unused Docker images) to get from about 14 GB to
       about 50 GB free, and prints `df` before and after.
+   2. Restores Xcode from the cache (exact keys; no other version or build is used), in this order:
+      - Xcode.app from GitHub's macOS runner: checks the archive's SHA-256, unpacks it and deletes the archive.
+      - Xcode.xip from Apple: checks its SHA-256 against the one 1 · Get Xcode recorded right after x86Sim checked
+        Apple's signature (an entry made before this check existed has none and is used as it is).
+      - Without a cache entry it downloads Xcode.xip from `XCODE_XIP_URL`.
    3. Pulls the Docker image and runs `build-in-docker.sh` with it (`LOOP_IMAGE`), `BUILD_ONLY=1`, your `branch` and
       `loop_workspace`.
    4. Writes a **summary** on the run's page: what was built (LoopWorkspace, branch, commit), Xcode version, Docker
@@ -114,8 +162,9 @@ pushes are retried; one Build Loop run at a time per branch (later runs wait, no
 which run built it ([build details](HOW-IT-WORKS.md#safety-note-and-build-details)).
 
 **Permissions.** None by default. The first job may list the caches (`actions: read`; listing does not count as
-using an entry); only the image job may push packages (`packages: write`); the build job may read the repository and
-pull the image (`contents: read`, `packages: read`).
+using an entry) and read the repository (`contents: read`, for the table of Xcode builds); only the image job may
+push packages (`packages: write`); the build job may read the repository and pull the image (`contents: read`,
+`packages: read`). 1 · Get Xcode's jobs may only read the repository (`contents: read`).
 
 ## The Docker image
 
@@ -247,29 +296,36 @@ even after a failure deletes the folder, and it is never part of the artifact. T
   and the build. This is an estimate; it has not been measured on GitHub's runners.
 - The image job: under a minute when the image exists, about 13 minutes when it is built (after a change to the
   Dockerfile or the scripts).
-- 1 · Get Xcode: no Docker image; it signs in to Apple within a couple of minutes of the start (so a fresh verification code is still valid), then downloads Xcode.xip (about 3.5 GB).
-- Standard GitHub-hosted runners (`ubuntu-latest`) are free in public repositories. In private repositories the runs,
-  the scheduled ones every 3 days included, use your included minutes, then are billed; GitHub Container Registry
-  storage of private images counts towards your packages storage.
+- 1 · Get Xcode from GitHub's macOS runner: once, on a macOS runner (checks, packing and saving about 10 GB of
+  Xcode.app; not measured yet). With an Apple ID: no Docker image; it signs in to Apple within a couple of minutes of
+  the start (so a fresh verification code is still valid), then downloads Xcode.xip (about 3.5 GB).
+- Standard GitHub-hosted runners (`ubuntu-latest`, and the macOS runner `xcode-27`) are free in public repositories.
+  In private repositories the runs, the scheduled ones every 3 days included, use your included minutes, then are
+  billed per minute (macOS minutes at a higher rate); GitHub Container Registry storage of private images counts
+  towards your packages storage.
 - Larger runners are paid in every repository. You only need one if the standard runner runs out of disk or time.
 
-## Caching: only Xcode.xip (and the image)
+## Caching: only Xcode (and the image)
 
 The build downloads about 30 GB (toolchain, SDK parts, dependencies). GitHub's cache holds at most 10 GB per
 repository and removes old entries, so that would not fit, and saving and restoring tens of gigabytes would take about
 as long as downloading it again. A wrong or stale cache could also break the build quietly. So every build starts
-clean, except for Xcode.xip from the cache entry 1 · Get Xcode made (a fixed version: x86Sim checks Apple's signature
-when it downloads it; Build Loop checks the SHA-256 recorded then, at every restore) and the Docker image from GitHub
-Container Registry (tagged by the hash of what is in it).
+clean, except for Xcode from the cache entry 1 · Get Xcode made (a fixed version and build, whose Apple signature was
+checked when it was saved; Build Loop checks the SHA-256 recorded then, at every restore) and the Docker image from
+GitHub Container Registry (tagged by the hash of what is in it).
 
 ## If it fails
 
 - Read the run's summary, then `build.log` and `container.log` in the artifact.
 - "No Xcode": run **1 · Get Xcode (one time)** (again), with the same `xcode_version`.
-- "does not match the SHA-256 recorded": the cached Xcode.xip is damaged. Delete the entry under **Actions > Caches**
+- "does not match the SHA-256 recorded": the cached Xcode is damaged. Delete the entry under **Actions > Caches**
   and run 1 · Get Xcode again.
+- 1 · Get Xcode from the macOS runner: "is Xcode build …, but this project pins …": GitHub's image changed. Check the
+  new build, then update the [table of builds](VERSIONS.md#xcode-builds), or use another `xcode_version`.
+  "TeamIdentifier=…, but this project expects …" or another signature message: the Xcode on the runner is not signed
+  the way Apple signs Xcode; nothing was saved. Check the printed values before changing anything.
 - 1 · Get Xcode: "the sign-in to Apple failed": check the secrets; a code is valid once and for a few minutes, so make
-  a new one and run it again right away (see [the very first run](#get-xcode-with-your-apple-id-one-time)).
+  a new one and run it again right away (see [the very first run](#or-get-xcode-with-your-apple-id-one-time)).
 - The image job fails to push ("denied", "permission"): a package `loop-linux-build` that already existed under your
   account (made some other way) must give this repository write access, in the package's settings under
   **Manage Actions access**; or delete that package and run again.

@@ -109,7 +109,8 @@ on the computer, but its container runs with full access to the computer ([`--pr
 ## Option E: with GitHub Actions
 
 A GitHub-hosted Linux machine builds Loop and gives you `Loop.app.tar.gz` as a download. It runs the same
-`build-in-docker.sh`. Two workflows: **1 · Get Xcode (one time)** puts Xcode.xip in the repository's cache, and
+`build-in-docker.sh`. Two workflows: **1 · Get Xcode (one time)** puts Xcode in the repository's cache (by default from GitHub's macOS runner, no
+Apple ID needed), and
 **2 · Build Loop** builds from it, by hand or every 3 days on its own (which also keeps the cached Xcode from expiring).
 The Docker image is built once and kept in GitHub Container Registry. Read the license caveat first:
 [docs/GITHUB-ACTIONS.md](GITHUB-ACTIONS.md). Using Apple's SDK on GitHub's Linux machines is outside Apple's terms

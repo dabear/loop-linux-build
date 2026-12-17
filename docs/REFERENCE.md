@@ -111,4 +111,6 @@ steps 3, 5 and 6 are replaced by a Release build for real iPhones and `sign-loop
 | `tests/safeguards-flow.sh` | Tests the safety note, build details, test step, signing-file check, `LOOP_IMAGE`, `get.sh` and the workflows' logic with stand-ins |
 | `.github/workflows/` | **1 · Get Xcode (one time)** and **2 · Build Loop** ([docs/GITHUB-ACTIONS.md](GITHUB-ACTIONS.md)) |
 | `.github/scripts/loop-image.sh` | GitHub Actions: the Docker image in GitHub Container Registry, tagged by a hash of the Dockerfile and the scripts |
+| `.github/scripts/xcode-app.sh` | GitHub Actions: Xcode.app from GitHub's macOS runner: the table of pinned builds, the build and signature checks, packing it for the cache and unpacking it on Linux |
+| `tests/xcode-app-flow.sh` | Tests `xcode-app.sh` with a fake Xcode.app and stand-ins for `spctl` and `codesign` |
 | `docs/` | The documentation pages: [index](../README.md#more-documentation) |

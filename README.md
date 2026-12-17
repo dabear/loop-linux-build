@@ -47,7 +47,8 @@ More: [docs/DOCKER.md](docs/DOCKER.md).
 
 No Linux computer? Two GitHub Actions do it for you:
 
-1. **1 · Get Xcode (one time)** puts Xcode in your repository's cache.
+1. **1 · Get Xcode (one time)** puts Xcode in your repository's cache. No Apple ID needed: by default it takes the
+   Xcode installed on GitHub's macOS runner.
 2. **2 · Build Loop** builds Loop from it and gives you `Loop.app.tar.gz` to download.
 
 Read the license notes first: [docs/GITHUB-ACTIONS.md](docs/GITHUB-ACTIONS.md).
