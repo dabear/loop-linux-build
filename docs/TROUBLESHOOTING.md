@@ -1,0 +1,28 @@
+# Troubleshooting
+
+Problems met while making this work, what caused them and what the scripts now do about them.
+
+## Setup
+
+| Symptom | Cause | Fix (already in `setup-linux.sh`) |
+|---|---|---|
+| `x86sim check`: `FAIL Shared libraries: missing: libcrypto.so.3` | Fedora 45 ships OpenSSL 4 (`libcrypto.so.4`) | installs `openssl3-libs` |
+| `warn Graphics (Vulkan): no Vulkan loader` | no Vulkan packages | installs `vulkan-loader` and `mesa-vulkan-drivers`; without a GPU the simulator draws on the CPU (lavapipe) |
+| `swift-frontend: qemu-x86_64-static: Could not open '/lib64/ld-linux-x86-64.so.2'` on arm64 | the simulator tool downloads swift.org's **x86-64** Swift when none is installed | installs swift.org's aarch64 Swift first and puts it on `PATH` |
+| `swift-build: error while loading shared libraries: libxml2.so.2` | Fedora 45 ships `libxml2.so.16` | installs `libxml2_2.13` (Debian/Ubuntu: `libxml2`) |
+| `lldb needs libpython3.9.so.1.0` | swift.org's lldb is linked against Python 3.9 | installs `python3.9-libs` (only lldb needs it) |
+| xtool build: `'lzma.h' file not found` | missing development headers | installs `xz-devel`, `zlib-ng-compat-devel`, `libcurl-devel`, `sqlite-devel`, `libuuid-devel`, `ncurses-devel` |
+| `WARNING: zip / cc / pdftocairo / heif-convert is missing` | missing tools for app packaging and asset catalogs | installs `zip`, `gcc`, `clang`, `poppler-utils`, `libheif-tools`, `librsvg2-tools` |
+| `dev setup` exits 1 with "toolchain ready except the iOS SDK" | expected: the SDK is the next step | the script continues to `dev setup sdk` |
+| The 8 GB iOS runtime downloads again on every run | the "already installed" check read the wrong JSON shape | fixed: reads `runtimes[].downloaded` |
+| 7-Zip prints `ERROR: Dangerous link via another link was ignored` while unpacking the runtime | symlinks inside Apple's runtime image | harmless so far: the runtime installs and the check passes |
+
+## Building Loop
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| A script phase fails with `shopt: not found`, `Bad substitution` or `pushd: not found` | `/bin/sh` is `dash` (Debian, Ubuntu); Loop's scripts need bash | `sudo dpkg-reconfigure dash`, answer No; `setup-linux.sh` refuses to continue otherwise |
+| `plutil: command not found` or `/usr/libexec/PlistBuddy: No such file` | macOS-only tools | installed from `tools/` by `setup-linux.sh` |
+
+More entries are added as the Loop build is tested. See also [BLOCKERS.md](BLOCKERS.md), a review of Loop's targets
+against the simulator tool's documented limits, written before the first build.

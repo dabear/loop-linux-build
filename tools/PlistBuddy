@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""Minimal PlistBuddy for Linux: only the forms Loop's build scripts use.
+
+PlistBuddy -c "Print [:Path]" | "Delete :Path" | "Add :Path array|dict|string [value]" ... FILE
+
+An empty last path element (":Key:") appends to the array at :Key. Like Apple's tool, a file
+that was modified is written back as XML, and a missing file is created.
+"""
+import datetime
+import plistlib
+import sys
+
+
+def out(text, raw=False):
+    sys.stdout.flush()
+    sys.stdout.buffer.write(text if raw else text.encode())
+    sys.stdout.flush()
+
+
+def show(v, ind=0):
+    """Format a value like PlistBuddy's Print (bytes)."""
+    pad = b" " * ind
+    if isinstance(v, (dict, list)):
+        head, items = (b"Dict {\n", v.items()) if isinstance(v, dict) else (b"Array {\n", enumerate(v))
+        body = b"".join(
+            b" " * (ind + 4) + (f"{k} = ".encode() if isinstance(v, dict) else b"") + show(x, ind + 4) + b"\n"
+            for k, x in items)
+        return head + body + pad + b"}"
+    if isinstance(v, bytes):
+        return v
+    if isinstance(v, bool):
+        return b"true" if v else b"false"
+    if isinstance(v, float):
+        return b"%f" % v
+    if isinstance(v, datetime.datetime):
+        local = v.replace(tzinfo=datetime.timezone.utc).astimezone()
+        return local.strftime("%a %b %d %H:%M:%S %Z %Y").encode()
+    return str(v).encode()
+
+
+def child(obj, part):
+    return obj[int(part)] if isinstance(obj, list) else obj[part]
+
+
+def run(cmd, root):
+    """Run one command on root; returns (status, modified)."""
+    words = cmd.split(None, 3)
+    verb = words[0] if words else ""
+    if verb not in ("Print", "Add", "Delete"):
+        out("Unrecognized Command\n")
+        return 1, False
+    keypath = words[1] if len(words) > 1 else ":"
+    parts = keypath.lstrip(":").split(":") if keypath != ":" else []
+    try:
+        if verb == "Print":
+            v = root
+            for p in parts:
+                v = child(v, p)
+            out(show(v) + b"\n", raw=True)
+            return 0, False
+        parent = root
+        for p in parts[:-1]:
+            if verb == "Add" and isinstance(parent, dict) and p not in parent:
+                parent[p] = {}
+            parent = child(parent, p)
+        last = parts[-1]
+        if verb == "Delete":
+            del parent[int(last) if isinstance(parent, list) else last]
+            return 0, True
+        kind = words[2]
+        value = ([] if kind == "array" else {} if kind == "dict"
+                 else words[3] if len(words) > 3 else "")
+        if kind not in ("array", "dict", "string"):
+            out(f"Unrecognized Type: {kind}\n")
+            return 1, False
+        if isinstance(parent, list):
+            parent.append(value) if last == "" else parent.insert(int(last), value)
+        elif isinstance(parent, dict):
+            if last in parent:
+                print(f'Add: "{keypath}" Entry Already Exists', file=sys.stderr)
+                return 1, True
+            parent[last] = value
+        else:
+            raise TypeError
+        return 0, True
+    except (KeyError, IndexError, ValueError):
+        print(f'{verb}: Entry, "{keypath}", Does Not Exist', file=sys.stderr)
+    except TypeError:
+        print(f'{verb}: Can\'t Add Entry, "{keypath}", to Parent', file=sys.stderr)
+    return 1, verb != "Print"
+
+
+def main(a):
+    cmds, path, i = [], None, 0
+    while i < len(a):
+        if a[i] == "-c" and i + 1 < len(a):
+            cmds.append(a[i + 1])
+            i += 2
+        else:
+            path = a[i]
+            i += 1
+    if not path or not cmds:
+        sys.exit('Usage: PlistBuddy [-cxlh] <file.plist>')
+    try:
+        with open(path, "rb") as f:
+            root = plistlib.load(f)
+    except FileNotFoundError:
+        out(f"File Doesn't Exist, Will Create: {path}\n")
+        root = {}
+    except Exception:
+        out(f"Error Reading File: {path}\n")
+        sys.exit(1)
+    rc, dirty = 0, False
+    for c in cmds:
+        status, modified = run(c, root)
+        rc, dirty = status or rc, dirty or modified
+    if dirty:
+        with open(path, "wb") as f:
+            plistlib.dump(root, f, fmt=plistlib.FMT_XML)
+    sys.exit(rc)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

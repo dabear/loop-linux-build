@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Minimal plutil for Linux: only the forms Loop's build scripts use.
+
+plutil -replace KEY -string|-date|-bool VALUE FILE
+plutil -create xml1 FILE
+plutil -p FILE|-
+"""
+import datetime
+import os
+import plistlib
+import sys
+
+
+def fail(msg):
+    print(msg, file=sys.stderr)
+    sys.exit(1)
+
+
+def load(path):
+    try:
+        data = sys.stdin.buffer.read() if path == "-" else open(path, "rb").read()
+    except OSError:
+        fail(f"{path}: (The file “{os.path.basename(path)}” couldn’t be opened because there is no such file.)")
+    if path == "-" and not data:
+        fail("<stdin>: (Unable to read file from standard input)")
+    try:
+        fmt = plistlib.FMT_BINARY if data.startswith(b"bplist") else plistlib.FMT_XML
+        return plistlib.loads(data), fmt
+    except Exception as e:
+        fail(f"{path}: Property List error: {e}")
+
+
+def save(path, obj, fmt):
+    with open(path, "wb") as f:
+        plistlib.dump(obj, f, fmt=fmt)
+
+
+def typed(kind, value):
+    if kind == "-string":
+        return value
+    if kind == "-bool":
+        return value.lower() in ("yes", "true")
+    if kind == "-date":  # Apple only accepts this ISO form (and crashes on anything else)
+        try:
+            return datetime.datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ")
+        except ValueError:
+            fail(f"plutil: invalid date {value!r}, expected YYYY-MM-DDTHH:MM:SSZ")
+    fail(f"plutil: unsupported type {kind}")
+
+
+def show(v, indent=0):
+    """Format a value like `plutil -p`."""
+    pad = " " * indent
+    if isinstance(v, dict):
+        body = "".join(f'{pad}  "{k}" => {show(v[k], indent + 2)}\n' for k in sorted(v))
+        return "{\n" + body + pad + "}"
+    if isinstance(v, list):
+        body = "".join(f"{pad}  {i} => {show(x, indent + 2)}\n" for i, x in enumerate(v))
+        return "[\n" + body + pad + "]"
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, str):
+        return f'"{v}"'
+    if isinstance(v, float):
+        return repr(v).removesuffix(".0")
+    if isinstance(v, datetime.datetime):
+        return v.strftime("%Y-%m-%d %H:%M:%S +0000")
+    if isinstance(v, bytes):
+        h = v.hex()
+        return "{length = %d, bytes = 0x%s}" % (len(v), h if len(v) <= 24 else f"{h[:32]} ... {h[-16:]}")
+    return str(v)
+
+
+def main(a):
+    files = [x for x in a[1:] if x != "-p"]
+    if a[:1] == ["-replace"]:
+        if len(a) < 5:
+            fail("'Insert' and 'Replace' require a key path, a type, and a value." if len(a) < 4
+                 else "No files specified.")
+        key, kind, value, path = a[1:5]
+        obj, fmt = load(path)
+        obj[key] = typed(kind, value)
+        save(path, obj, fmt)
+    elif a[:1] == ["-create"] and len(a) == 3 and a[1] == "xml1":
+        save(a[2], {}, plistlib.FMT_XML)
+    elif a[:1] == ["-p"] and files:
+        for path in files:
+            print(show(load(path)[0]))
+    elif a[:1] in (["-p"], []):
+        fail("No files specified.")
+    else:
+        fail(f"plutil: unsupported form {' '.join(a)}\n{__doc__}")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
