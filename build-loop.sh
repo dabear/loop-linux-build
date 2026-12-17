@@ -8,6 +8,7 @@
 #   SCHEME     Xcode scheme (default LoopWorkspace)
 #   PHONE      simulator device name (default loop), MODEL its model (default "iPhone 17 Pro")
 #   OUT        where logs and the screenshot go (default ~/loop-build-out)
+#   BUILD_ONLY=1  stop after the build: pack Loop.app as $OUT/Loop.app.tar.gz, no simulator
 set -euo pipefail
 
 LOOP_REPO="${LOOP_REPO:-https://github.com/LoopKit/LoopWorkspace.git}"
@@ -51,6 +52,14 @@ fi
 APP="$(grep -E '\.app$' "$OUT/build.log" | tail -1)"
 echo "built in $(( $(date +%s) - start )) s: $APP"
 [ -d "$APP" ] || { echo "no .app found in the build log" >&2; exit 1; }
+
+tar -czf "$OUT/Loop.app.tar.gz" -C "$(dirname "$APP")" "$(basename "$APP")"
+if [ "${BUILD_ONLY:-0}" = 1 ]; then
+  step "Outputs"
+  ls -lh "$OUT"
+  echo "Run it in Apple's Simulator on a Mac: ./run-in-apple-simulator.sh Loop.app.tar.gz"
+  exit 0
+fi
 
 step "Simulator device $PHONE ($MODEL)"
 "$SIM" device path "$PHONE" >/dev/null 2>&1 || "$SIM" device create --model "$MODEL" "$PHONE"

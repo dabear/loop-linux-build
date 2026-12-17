@@ -5,6 +5,7 @@
 #   XCODE_SRC     Xcode.app or Xcode.xip to take the iOS SDK from (required)
 #   RUNTIME_BUILD iOS simulator runtime build to install (default 24A434 = iOS 27.0, matching Xcode 27.0's SDK)
 #   SIM_DIR       where the simulator tool is unpacked (default ~/sim)
+#   BUILD_ONLY=1  only what building needs: skip the iOS simulator runtime (8 GB) and Apple's simulator parts
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
@@ -71,8 +72,10 @@ mkdir -p "$HOME/.local/bin"
 install -m 755 "$HERE/tools/plutil" "$HOME/.local/bin/plutil"
 sudo install -D -m 755 "$HERE/tools/PlistBuddy" /usr/libexec/PlistBuddy
 
-step "iOS runtime $RUNTIME_BUILD"
-if ! "$SIM" runtime list ios --json 2>/dev/null | python3 -c "import json,sys; sys.exit(0 if any(r['build'] == sys.argv[1] and r['downloaded'] for r in json.load(sys.stdin)['runtimes']) else 1)" "$RUNTIME_BUILD"; then
+if [ "${BUILD_ONLY:-0}" = 1 ]; then
+  step "iOS runtime: skipped (BUILD_ONLY=1)"
+elif ! "$SIM" runtime list ios --json 2>/dev/null | python3 -c "import json,sys; sys.exit(0 if any(r['build'] == sys.argv[1] and r['downloaded'] for r in json.load(sys.stdin)['runtimes']) else 1)" "$RUNTIME_BUILD"; then
+  step "iOS runtime $RUNTIME_BUILD"
   "$SIM" runtime fetch "$RUNTIME_BUILD"
 fi
 
@@ -96,7 +99,7 @@ else
 fi
 
 step "Apple's simulator parts and the iOS SDK from $XCODE_SRC"
-"$SIM" ctl xip applesim "$XCODE_SRC" || echo "applesim: optional, continuing"
+[ "${BUILD_ONLY:-0}" = 1 ] || "$SIM" ctl xip applesim "$XCODE_SRC" || echo "applesim: optional, continuing"
 "$SIM" dev setup || echo "dev setup: exits non-zero until the SDK below is installed, continuing"
 "$SIM" dev setup sdk --xip "$XCODE_SRC"
 

@@ -3,7 +3,11 @@
 # downloads and toolchain survive between runs. See README.md, "Option C: Docker".
 FROM ubuntu:24.04
 ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update -qq && apt-get install -y -qq sudo git curl ca-certificates python3 && rm -rf /var/lib/apt/lists/* \
+# The packages setup-linux.sh installs, baked in so a new container does not download them again.
+RUN apt-get update -qq && apt-get install -y -qq sudo git curl ca-certificates python3 \
+    libssl3t64 libvulkan1 mesa-vulkan-drivers zip rsync build-essential clang librsvg2-bin poppler-utils \
+    libheif-examples libimobiledevice-dev libssl-dev libxml2 liblzma-dev zlib1g-dev libcurl4-openssl-dev \
+    libsqlite3-dev uuid-dev libncurses-dev usbmuxd libimobiledevice-utils && rm -rf /var/lib/apt/lists/* \
  && useradd -m -s /bin/bash builder && echo 'builder ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/builder
 COPY --chown=builder . /opt/loop-linux-build
 USER builder
