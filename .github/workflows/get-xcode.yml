@@ -1,0 +1,105 @@
+name: Get Xcode (one-off)
+
+# Downloads Xcode.xip from Apple with your Apple ID (get-xcode.sh --docker, x86Sim's own sign-in) and saves it in this
+# repository's GitHub Actions cache under the key xcode-xip-<xcode_version>, where "Build Loop" finds it.
+# Run it by hand only, when Build Loop says so. Read docs/GITHUB-ACTIONS.md first: secrets, two-factor code, and
+# Apple's terms (Apple-branded computers only; a GitHub runner is not one).
+
+on:
+  workflow_dispatch:
+    inputs:
+      xcode_version:
+        description: Xcode version (27.0 matches the default iOS runtime)
+        type: string
+        default: '27.0'
+      two_factor_code:
+        description: Two-factor code made just now on a trusted iPhone, iPad or Mac (valid a few minutes; masked in the log)
+        type: string
+        default: ''
+      accept_apple_terms:
+        description: I have read Apple's Xcode and Apple SDKs Agreement and accept it (it allows Apple-branded computers only)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: get-xcode
+  cancel-in-progress: false
+
+jobs:
+  get-xcode:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      XCODE_VERSION: ${{ inputs.xcode_version || '27.0' }}
+    steps:
+      # First, before anything could print it: the code is read from the event file and masked.
+      - name: Mask the two-factor code
+        run: |
+          set -euo pipefail
+          code="$(jq -r '.inputs.two_factor_code // ""' "$GITHUB_EVENT_PATH" | tr -d ' ')"
+          if [ -n "$code" ]; then
+            echo "::add-mask::$code"
+            ( umask 077; printf '%s\n' "$code" > "$RUNNER_TEMP/apple-2fa-code" )
+            echo "Two-factor code given (masked)."
+          else
+            echo "No two-factor code given: the sign-in works only if Apple does not ask for one."
+          fi
+
+      - name: Check the terms and the secrets
+        env:
+          ACCEPT: ${{ inputs.accept_apple_terms }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_ID_PASSWORD: ${{ secrets.APPLE_ID_PASSWORD }}
+        run: |
+          if [ "$ACCEPT" != true ]; then
+            echo "::error::Apple's terms are not accepted, so nothing was downloaded. Downloading Xcode means accepting Apple's Xcode and Apple SDKs Agreement (https://www.apple.com/legal/sla/docs/xcode.pdf), which allows Xcode and Apple's SDKs only on Apple-branded computers; GitHub's Linux runners are not, so this is outside those terms. If you have read it and accept it, run again with accept_apple_terms ticked. See docs/GITHUB-ACTIONS.md."
+            exit 1
+          fi
+          if [ -z "$APPLE_ID" ] || [ -z "$APPLE_ID_PASSWORD" ]; then
+            echo "::error::Repository secrets APPLE_ID and APPLE_ID_PASSWORD must be set (Settings > Secrets and variables > Actions). See docs/GITHUB-ACTIONS.md."
+            exit 1
+          fi
+
+      - name: Already in the cache?
+        id: cached
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/xcode
+          key: xcode-xip-${{ env.XCODE_VERSION }}
+          lookup-only: true
+
+      - name: Check out the scripts
+        if: steps.cached.outputs.cache-hit != 'true'
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Download Xcode.xip from Apple
+        if: steps.cached.outputs.cache-hit != 'true'
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_ID_PASSWORD: ${{ secrets.APPLE_ID_PASSWORD }}
+          ACCEPT_APPLE_TERMS: '1'
+        run: |
+          set -euo pipefail
+          # get-xcode.sh puts the password in a 0600 file mounted into the container (never container env), and the
+          # .xip in ~/xcode, the path the cache saves (Build Loop restores the same path).
+          if [ -s "$RUNNER_TEMP/apple-2fa-code" ]; then export APPLE_2FA_CODE_FILE="$RUNNER_TEMP/apple-2fa-code"; fi
+          ./get-xcode.sh --docker
+          ls -lh ~/xcode
+
+      - name: Save Xcode.xip in the cache
+        if: steps.cached.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/xcode
+          key: xcode-xip-${{ env.XCODE_VERSION }}
+
+      - name: Summary
+        run: |
+          rm -f "$RUNNER_TEMP/apple-2fa-code"
+          echo "Xcode.xip $XCODE_VERSION is in the cache under the key xcode-xip-$XCODE_VERSION. Run Build Loop with the same xcode_version." | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "GitHub removes cache entries not used for 7 days: if Build Loop says it has no Xcode again, run this workflow again." | tee -a "$GITHUB_STEP_SUMMARY"

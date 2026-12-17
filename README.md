@@ -23,7 +23,9 @@ Everything is scripted and runs without questions. Pick one:
 No Linux computer? [Build on a GitHub Actions runner](docs/GITHUB-ACTIONS.md) (read its license caveat first).
 
 Each command downloads what it needs: the simulator tool, the iOS runtime, Swift and Loop's source. The only thing
-you provide is Xcode, for its iOS SDK (see [What you need](#what-you-need)).
+you provide is Xcode, for its iOS SDK (see [What you need](#what-you-need)). No Xcode? Download it once from Apple
+with your Apple ID: `./get-xcode.sh` ([Get Xcode from Apple](#get-xcode-from-apple-one-off)). The build itself never
+signs in to Apple: without Xcode it stops and tells you this command.
 
 > **Not for dosing.** A simulator build is for development and testing only. It is not a way to run Loop for real
 > diabetes management. This is not medical advice; talk to your care team about any change to your therapy.
@@ -32,6 +34,7 @@ you provide is Xcode, for its iOS SDK (see [What you need](#what-you-need)).
 
 - [How it works](#how-it-works)
 - [What you need](#what-you-need)
+- [Get Xcode from Apple (one-off)](#get-xcode-from-apple-one-off)
 - [Option D: on a Linux computer with Docker (recommended)](#option-d-on-a-linux-computer-with-docker-recommended)
 - [Option A: on a Mac, in a Linux VM](#option-a-on-a-mac-in-a-linux-vm)
 - [Option B: on a Linux server with Docker, run on the Mac](#option-b-on-a-linux-server-with-docker-run-on-the-mac)
@@ -76,13 +79,16 @@ This repository adds only what was missing to make that work for Loop:
 | `get.sh` | On Linux: one-line install; clones or updates this repository, then runs `build-in-docker.sh` (Docker) or `run-on-linux.sh` |
 | `build-in-docker.sh` | On Linux with Docker: setup and build in a container, results in `out/` |
 | `find-xcode.sh` | Finds Xcode (or copies it from a Mac) and checks CPU, memory and disk, for `build-in-docker.sh` and `run-on-linux.sh` |
-| `run-on-linux.sh` | On Linux: finds or fetches Xcode, then runs `setup-linux.sh` and `build-loop.sh`, unattended |
+| `get-xcode.sh` | One-off, run by you: downloads `Xcode.xip` from Apple with your Apple ID into `~/xcode` (natively or `--docker`) |
+| `fetch-sim.sh` | Downloads, checks and unpacks the simulator tool; used by `setup-linux.sh` and `get-xcode.sh` |
+| `run-on-linux.sh` | On Linux: finds Xcode, then runs `setup-linux.sh` and `build-loop.sh`, unattended |
 | `build-on-server.sh` | On a Mac: builds on a Linux server in Docker, downloads the app, runs it in the Mac's Simulator |
 | `run-in-apple-simulator.sh` | On a Mac: installs a simulator build on a freshly erased iPhone in Apple's Simulator, launches it, takes a screenshot |
 | `Dockerfile` | Ubuntu 26.04 image with the packages baked in, used by `build-in-docker.sh` |
 | `run-in-lima.sh` | On a Mac: creates a Fedora Linux VM with [Lima](https://lima-vm.io) and runs the two scripts in it |
 | `tools/plutil`, `tools/PlistBuddy` | Small Python stand-ins for two macOS tools that Loop's build scripts call |
 | `tests/run.sh` | Compares the stand-ins with Apple's real tools (run on a Mac) |
+| `tests/get-xcode-flow.sh` | Tests `get-xcode.sh` and the "no Xcode" stops with stand-ins (no Apple sign-in, no network) |
 
 ## What you need
 
@@ -97,9 +103,67 @@ This repository adds only what was missing to make that work for Loop:
 | Network | about 15 GB of downloads the first time |
 
 **Getting the iOS SDK.** The SDK (the headers and libraries an iOS app compiles against) only comes inside Xcode.
-Either point the scripts at an installed `Xcode.app` (Option A does this for you), or download `Xcode.xip` with a free
-Apple ID from <https://developer.apple.com/download/all/?q=Xcode> in any browser and copy it to the Linux machine.
+Either point the scripts at an installed `Xcode.app` (Option A does this for you), download `Xcode.xip` with a free
+Apple ID from <https://developer.apple.com/download/all/?q=Xcode> in any browser and copy it to the Linux machine, or
+let `./get-xcode.sh` download it on the Linux machine, once ([next section](#get-xcode-from-apple-one-off)).
 The iOS simulator runtime itself downloads without an Apple ID.
+
+## Get Xcode from Apple (one-off)
+
+`get-xcode.sh` downloads `Xcode.xip` from Apple with your Apple ID, using the simulator tool's own Apple sign-in
+(x86Sim), and puts it in `~/xcode`, where the build scripts look. You run it yourself, once; the build never signs in
+to Apple. When the file is already there, it does nothing.
+
+> **Apple's terms. Read this first.** Downloading Xcode means accepting Apple's
+> [Xcode and Apple SDKs Agreement](https://www.apple.com/legal/sla/docs/xcode.pdf). It allows Xcode and Apple's SDKs
+> only on **Apple-branded computers**. On a Linux PC, a server or a GitHub runner that is not a Mac, downloading and
+> using them is outside those terms. This project does not decide this for you. The script stops unless you set
+> `ACCEPT_APPLE_TERMS=1` yourself.
+
+On the Linux computer, in this repository's folder (`~/loop-linux-build` after `get.sh`):
+
+```sh
+APPLE_ID=you@example.com ACCEPT_APPLE_TERMS=1 ./get-xcode.sh            # here, on Linux
+APPLE_ID=you@example.com ACCEPT_APPLE_TERMS=1 ./get-xcode.sh --docker   # or in this project's Docker container
+```
+
+In a terminal it asks for the password, and for a two-factor code if Apple wants one (the code shows on your iPhone,
+iPad or Mac). Then it downloads Xcode (several GB; run it again to resume an interrupted download) and prints where
+the file is. Then run the build as usual.
+
+**Without a terminal** (a script, an SSH command), give everything up front:
+
+- the password in `APPLE_ID_PASSWORD`, or better in a file only you can read: `APPLE_ID_PASSWORD_FILE=~/apple-pw`
+  (`chmod 600` it). The script hands it to x86Sim in a temporary 0600 file and deletes that at the end; the password
+  is never on a command line or in the output.
+- a **verification code** in `APPLE_2FA_CODE`, made just before you run it, if Apple would ask for one:
+  - iPhone or iPad: **Settings > your name > Sign-In & Security > Two-Factor Authentication > Get Verification Code**
+  - Mac: **System Settings > your name > Sign-In & Security > Two-Factor Authentication > Get Verification Code**
+
+  A code works once and for a few minutes. After a sign-in with a code, Apple trusts the computer for a while, and
+  later sign-ins there need only the password.
+
+Other settings: `XCODE_VERSION` (default `27.0`, which matches the default iOS runtime; if Apple lists a release
+without the `.0`, use `27`), `XCODE_DIR` (default `~/xcode`).
+
+**Apple ID.** A free Apple ID is enough; no paid developer membership. A new Apple ID may first need to accept the
+Apple Developer Agreement once at <https://developer.apple.com/account>. If you prefer, make a separate Apple ID just
+for this.
+
+**What is kept, and how to delete it.**
+
+| What | Where | Delete with |
+|---|---|---|
+| `Xcode_<version>.xip` | `~/xcode` (or `XCODE_DIR`) | `rm ~/xcode/Xcode_*.xip` |
+| Apple sign-in session (Apple ends it after about a day) | the Secret Service keyring if there is one, else the 0600 file `~/.config/x86sim/apple-account.session`; beside it `apple-account.json` (status) and `apple-terms.json` (when you accepted the terms) | `~/sim/squashfs-root/AppRun account logout`; or remove the files: `rm ~/.config/x86sim/apple-account.* ~/.config/x86sim/apple-terms.json` (with a keyring also `secret-tool clear service x86sim-apple-account`) |
+| With `--docker` | only the `.xip` is kept: the container, with its session, is removed at the end | |
+
+The password itself is never kept.
+
+**`--docker`** runs the same script in this project's Docker image, as your user, with only `~/xcode` mounted
+writable for that run. The password goes in as a mounted 0600 file, not as a container variable (those show in
+`docker inspect`). Use it when the computer is not set up for the native route, or when the simulator tool does not
+start there.
 
 ## Option D: on a Linux computer with Docker (recommended)
 
@@ -109,7 +173,12 @@ You need Docker (your user able to run `docker`), about 60 GB of disk, and Xcode
 1. **Make Xcode available**, any one of:
    - put `Xcode.xip` in `~/Downloads` (downloaded with a free Apple ID, see [What you need](#what-you-need));
    - copy `Xcode.app` to `~/xcode/`;
-   - or let the script copy it from your Mac: add `XCODE_FROM=you@your-mac` to the command below.
+   - or let the script copy it from your Mac: add `XCODE_FROM=you@your-mac` to the command below;
+   - or download it once from Apple with your Apple ID:
+     `APPLE_ID=you@example.com ACCEPT_APPLE_TERMS=1 ./get-xcode.sh --docker`
+     ([Get Xcode from Apple](#get-xcode-from-apple-one-off); read Apple's terms there first).
+
+   Without Xcode the script stops before any download and prints these choices.
 2. **Run it** (one command, no questions):
    ```sh
    curl -fsSL https://raw.githubusercontent.com/dabear/loop-linux-build/main/get.sh | bash
@@ -165,7 +234,7 @@ computer.
    `app.log`.
 
 To build again later (for example a newer Loop), run `./run-in-lima.sh` again; finished setup steps are skipped.
-To build a different branch: `LOOP_REF=main ./run-in-lima.sh`.
+To build a different branch: `LOOP_BRANCH=main ./run-in-lima.sh`.
 
 To remove everything: `limactl delete --force iossim`.
 
@@ -184,6 +253,10 @@ simulator is not used there.
    into `out/` (the logs also when the build fails), and runs the app in Apple's Simulator on an erased iPhone called "Loop Linux build".
 3. **Look at the result:** the Simulator (DeviceHub in Xcode 27) shows Loop; `out/` has the app, `build.log` and
    `apple-sim-screenshot.png`.
+
+With no Xcode on the Mac, it uses an `Xcode*.xip` in the server's `~/xcode` instead (downloaded there once with
+`./get-xcode.sh --docker`, see [Get Xcode from Apple](#get-xcode-from-apple-one-off)), and then only downloads the app,
+since Apple's Simulator needs Xcode on the Mac. If neither exists, it stops and prints that command.
 
 To reuse an SSH connection you already have open (for example one that needed a password), start it with
 `ssh -M -S ~/.ssh/server.sock -o ControlPersist=8h user@server` and run
@@ -209,10 +282,11 @@ curl -fsSL https://raw.githubusercontent.com/dabear/loop-linux-build/main/get.sh
 
 1. **Finds Xcode** for the iOS SDK, in this order:
    - `XCODE_SRC`, if you set it;
-   - `~/Downloads/Xcode*.xip`, `~/xcode/Xcode*.app`, `~/Xcode*.app`, `/opt/Xcode*.app`;
+   - `~/Downloads/Xcode*.xip`, `~/xcode/Xcode*.xip`, `~/xcode/Xcode*.app`, `~/Xcode*.app`, `/opt/Xcode*.app`;
    - with `XCODE_FROM=user@mac`: copies `/Applications/Xcode*.app` from that Mac over SSH (about 10 GB, once);
-   - otherwise it stops and says where to put Xcode. (Run directly in a terminal, after an earlier run has installed
-     the simulator tool, `run-on-linux.sh` can instead download Xcode with it; that needs an Apple ID sign-in.)
+   - otherwise it stops before any download and says what to do, including the one-off
+     `APPLE_ID=you@example.com ACCEPT_APPLE_TERMS=1 ./get-xcode.sh` ([Get Xcode from Apple](#get-xcode-from-apple-one-off)).
+     It never signs in to Apple by itself.
 2. Runs `setup-linux.sh`, then `build-loop.sh`.
 3. Leaves the results in `~/loop-build-out/`.
 
@@ -267,7 +341,7 @@ Safe to run again: it skips what is already done.
 
 1. Clones [LoopKit/LoopWorkspace](https://github.com/LoopKit/LoopWorkspace) with its submodules into
    `~/src/LoopWorkspace`, or updates it. Updating replaces files changed there (by the last run's fixes and build);
-   to build your own changes, push them to a fork and set `LOOP_REPO`.
+   to build your own changes, push them to a fork and set `LOOP_WORKSPACE`.
 2. Applies `loop-fixes.sh` to the clone (see [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md#building-loop)).
 3. Builds the `LoopWorkspace` scheme for the simulator with `x86sim dev build`. The log goes to `build.log`. The
    app's bundle ID is set to `com.linuxbuild.loopkit.Loop`, since there is no Apple team ID to build it from.
@@ -277,21 +351,23 @@ Safe to run again: it skips what is already done.
 
 ## Settings you can change
 
-Set these as environment variables before a script, for example `LOOP_REF=main ./build-loop.sh`. `build-in-docker.sh`
+Set these as environment variables before a script, for example `LOOP_BRANCH=main ./build-loop.sh`. `build-in-docker.sh`
 passes the setup and build settings below into the container when they are set.
 
 | Variable | Default | Used by |
 |---|---|---|
 | `XCODE_SRC` | searched (run-on-linux, build-in-docker) | setup: `Xcode.app` or `Xcode.xip` to take the SDK from |
 | `XCODE_FROM` | (none) | run-on-linux, build-in-docker: `user@mac` to copy Xcode from |
+| `APPLE_ID`, `APPLE_ID_PASSWORD` or `APPLE_ID_PASSWORD_FILE`, `APPLE_2FA_CODE`, `ACCEPT_APPLE_TERMS` | (none) | get-xcode: see [Get Xcode from Apple](#get-xcode-from-apple-one-off) |
+| `XCODE_VERSION`, `XCODE_DIR` | `27.0`, `~/xcode` | get-xcode: Xcode version to download, and where to |
 | `NATIVE` | `0` | get.sh: `1` sets up on the computer itself even when Docker is installed |
 | `RUNTIME_BUILD` | `24A434` (iOS 27.0) | setup: simulator runtime; match it to your Xcode's iOS version |
 | `SIM_VER` | pinned release | setup: simulator tool version |
 | `SIM_SHA256` | pinned for the default arm64 release | setup: expected SHA-256 of the simulator tool's AppImage |
 | `SIM_DIR` | `~/sim` | setup and build: where the simulator tool is unpacked |
 | `SWIFT_VER` | `6.4.3` | setup (arm64): swift.org Swift version |
-| `LOOP_REPO` | LoopKit's LoopWorkspace | build: git URL (use your fork to build your own changes) |
-| `LOOP_REF` | `dev` | build: branch or tag |
+| `LOOP_WORKSPACE` | LoopKit's LoopWorkspace | build: git URL (use your fork to build your own changes) |
+| `LOOP_BRANCH` | `dev` | build: branch or tag |
 | `SCHEME` | `LoopWorkspace` | build: Xcode scheme |
 | `BUILD_SETTINGS` | deployment targets, bundle ID | build: `KEY=VALUE` build settings (replaces the defaults) |
 | `PHONE`, `MODEL` | `loop`, `iPhone 17 Pro` | build: simulated device |

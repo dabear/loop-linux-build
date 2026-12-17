@@ -1,0 +1,39 @@
+# shellcheck shell=bash
+# Sourced by setup-linux.sh and get-xcode.sh: the simulator tool (x86Sim on x86-64, Arm64Sim on arm64), downloaded from
+# its GitHub release, checked and unpacked to SIM_DIR once per version. Sets SIM to its AppRun.
+#
+#   SIM_VER     release (default: pinned below)
+#   SIM_SHA256  expected SHA-256 of the AppImage (default: pinned for the default arm64 release)
+#   SIM_DIR     where it is unpacked (default ~/sim)
+# fetch_sim returns non-zero on failure (also in `if` / `||`, where `set -e` is off).
+SIM_DIR="${SIM_DIR:-$HOME/sim}"
+SIM="$SIM_DIR/squashfs-root/AppRun"
+SIM_REPO=""   # stays empty on an unsupported CPU
+case "$(uname -m)" in
+  aarch64) SIM_REPO=arm64sim/arm64sim; SIM_VER="${SIM_VER:-v0.16.0.5}"; ASSET="arm64sim-${SIM_VER#v}-aarch64.AppImage" ;;
+  x86_64)  SIM_REPO=x86sim/x86sim;     SIM_VER="${SIM_VER:-v0.17.0}";   ASSET="x86sim-${SIM_VER#v}-x86_64.AppImage" ;;
+esac
+# SHA-256 of the default arm64 release asset (docs/PROVENANCE.md), checked on top of the release's own SHA256SUMS,
+# which comes from the same place as the download. No pin for x86Sim yet: set SIM_SHA256 to add one.
+if [ "${ASSET:-}" = arm64sim-0.16.0.5-aarch64.AppImage ]; then
+  SIM_SHA256="${SIM_SHA256:-0e6e8ce8f8e141a57132dab63714ca6301a76264f50aed6ddd45e4b13c42d295}"
+fi
+
+fetch_sim() {
+  [ "$(uname -s)" = Linux ] && [ -n "$SIM_REPO" ] || {
+    echo "the simulator tool runs on Linux on x86-64 or arm64, not on $(uname -s) $(uname -m)" >&2; return 1; }
+  [ -x "$SIM" ] && [ "$(cat "$SIM_DIR/.version" 2>/dev/null)" = "$SIM_VER" ] && return 0
+  local base="https://github.com/$SIM_REPO/releases/download/$SIM_VER"
+  # A subshell for the change of folder; each step chained, since set -e does not apply here.
+  (
+    mkdir -p "$SIM_DIR" && cd "$SIM_DIR" &&
+    curl -fsSL -o "$ASSET" "$base/$ASSET" &&
+    curl -fsSL -o SHA256SUMS "$base/SHA256SUMS" &&
+    grep " $ASSET\$" SHA256SUMS | sha256sum -c - &&       # refuse a download that does not match the release
+    { [ -z "${SIM_SHA256:-}" ] || echo "$SIM_SHA256  $ASSET" | sha256sum -c -; } &&   # and the pinned hash, if any
+    chmod +x "$ASSET" && rm -rf squashfs-root &&
+    ./"$ASSET" --appimage-extract >/dev/null &&
+    rm -f "$ASSET" &&                                     # unpacked; the AppImage itself is not needed again
+    echo "$SIM_VER" > .version
+  ) || { echo "downloading the simulator tool $SIM_REPO $SIM_VER failed" >&2; return 1; }
+}

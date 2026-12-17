@@ -2,11 +2,12 @@
 # On a Linux computer with Docker: build Loop in a container, results in ./out. Nothing is installed on the host and
 # no sudo is needed (your user must be able to run docker). Needs no terminal, so it also runs in CI.
 #
-#   XCODE_SRC / XCODE_FROM  where the iOS SDK comes from; see find-xcode.sh (searched automatically)
-#   LOOP_REF    LoopWorkspace branch or tag (default dev)
+#   XCODE_SRC / XCODE_FROM  where the iOS SDK comes from; see find-xcode.sh (searched automatically; none found: it
+#               stops before any download and names the one-off ./get-xcode.sh, it never signs in to Apple)
+#   LOOP_BRANCH    LoopWorkspace branch or tag (default dev)
 #   BUILD_ONLY  1 (default): build only, the app lands in out/Loop.app.tar.gz; 0: also run it in the simulator
 #               in the container
-#   LOOP_REPO, SCHEME, BUILD_SETTINGS, RUNTIME_BUILD, SIM_VER, SIM_SHA256, SWIFT_VER, PHONE, MODEL: passed to the
+#   LOOP_WORKSPACE, SCHEME, BUILD_SETTINGS, RUNTIME_BUILD, SIM_VER, SIM_SHA256, SWIFT_VER, PHONE, MODEL: passed to the
 #               container when set (see README, Settings you can change)
 # Exits non-zero when the build fails or produces no app.
 set -euo pipefail
@@ -30,8 +31,7 @@ if ! err="$(docker info 2>&1 >/dev/null)"; then
 fi
 . "$HERE/find-xcode.sh"
 preflight "$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || echo /var/lib/docker)" 60
-resolve_xcode || die "no Xcode found: put Xcode.xip in ~/Downloads, or set XCODE_SRC=/path/to/Xcode.xip
-  or XCODE_FROM=user@mac (README, What you need)"
+resolve_xcode || die "$(no_xcode_help)"   # before the image build and the downloads; never signs in to Apple
 XCODE_NAME="$(basename "$XCODE_SRC")"
 
 step "Docker image (the first time: a few minutes)"
@@ -45,11 +45,13 @@ docker rm -f "$NAME" >/dev/null 2>&1 || true   # a container left over from an e
 rm -f "$OUTDIR"/{Loop.app.tar.gz,build.log,container.log,revision.txt,app.log,loop-running.png}
 # --privileged: the simulator tool uses user namespaces. It gives the container full access to this computer, so only
 # this project's scripts run in it. Only Xcode itself is mounted, read-only.
+# LOOP_REPO: the old name of LOOP_WORKSPACE, still accepted.
+export LOOP_WORKSPACE="${LOOP_WORKSPACE:-${LOOP_REPO:-}}"
 docker run -d --name "$NAME" --privileged --network host \
   -v "$VOLUME:/home/builder" \
   --mount "type=bind,src=$XCODE_SRC,dst=/xcode/$XCODE_NAME,readonly" \
-  -e XCODE_SRC="/xcode/$XCODE_NAME" -e LOOP_REF="${LOOP_REF:-dev}" -e BUILD_ONLY="${BUILD_ONLY:-1}" \
-  -e LOOP_REPO -e SCHEME -e BUILD_SETTINGS -e RUNTIME_BUILD -e SIM_VER -e SIM_SHA256 -e SWIFT_VER -e PHONE -e MODEL \
+  -e XCODE_SRC="/xcode/$XCODE_NAME" -e LOOP_BRANCH="${LOOP_BRANCH:-${LOOP_REF:-dev}}" -e BUILD_ONLY="${BUILD_ONLY:-1}" \
+  -e LOOP_WORKSPACE -e SCHEME -e BUILD_SETTINGS -e RUNTIME_BUILD -e SIM_VER -e SIM_SHA256 -e SWIFT_VER -e PHONE -e MODEL \
   "$NAME" >/dev/null
 # Stop the container too when this script is interrupted (Ctrl-C, or a cancelled CI job).
 trap 'echo; echo "stopping the build container"; docker stop -t 5 "$NAME" >/dev/null 2>&1; exit 130' INT TERM

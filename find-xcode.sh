@@ -1,15 +1,32 @@
 # shellcheck shell=bash
 # Sourced by run-on-linux.sh and build-in-docker.sh: sets XCODE_SRC to an Xcode.app or Xcode.xip, and offers a short
 # preflight check.
-# Order: XCODE_SRC if set; ~/Downloads/Xcode*.xip, ~/xcode/Xcode*.app, ~/Xcode*.app, /opt/Xcode*.app;
-# with XCODE_FROM=user@mac, a copy of that Mac's /Applications/Xcode*.app (over SSH, once).
+# Order: XCODE_SRC if set; ~/Downloads/Xcode*.xip, ~/xcode/Xcode*.xip (get-xcode.sh), ~/xcode/Xcode*.app,
+# ~/Xcode*.app, /opt/Xcode*.app; with XCODE_FROM=user@mac, a copy of that Mac's /Applications/Xcode*.app (over SSH, once).
+# Never signs in to Apple: without Xcode the callers stop with no_xcode_help, which names the one-off get-xcode.sh.
 # Callers use these functions in `if` / `||`, where `set -e` is off: every step below returns on failure itself.
+FIND_XCODE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
 find_xcode() {
   local c
-  for c in "$HOME"/Downloads/Xcode*.xip "$HOME"/xcode/Xcode*.app "$HOME"/Xcode*.app /opt/Xcode*.app; do
+  for c in "$HOME"/Downloads/Xcode*.xip "$HOME"/xcode/Xcode*.xip "$HOME"/xcode/Xcode*.app "$HOME"/Xcode*.app /opt/Xcode*.app; do
     [ -e "$c" ] && { echo "$c"; return 0; }
   done
   return 1
+}
+
+# What to do when no Xcode is found: for die "$(no_xcode_help)"
+no_xcode_help() {
+  cat <<EOF
+no Xcode found (looked in ~/Downloads/Xcode*.xip, ~/xcode/Xcode*.xip and *.app, ~/Xcode*.app, /opt/Xcode*.app).
+  The build never signs in to Apple by itself. Get Xcode once, then run this again; any one of:
+  - download it from Apple with your Apple ID, once (read about Apple's terms first: README, "Get Xcode from Apple"):
+      cd $FIND_XCODE_DIR && APPLE_ID=you@example.com ACCEPT_APPLE_TERMS=1 ./get-xcode.sh
+    or, in this project's Docker container:
+      cd $FIND_XCODE_DIR && APPLE_ID=you@example.com ACCEPT_APPLE_TERMS=1 ./get-xcode.sh --docker
+  - put Xcode.xip (https://developer.apple.com/download/all/?q=Xcode) in ~/Downloads or ~/xcode
+  - set XCODE_SRC=/path/to/Xcode.xip, or XCODE_FROM=user@mac to copy Xcode from a Mac
+EOF
 }
 
 resolve_xcode() {

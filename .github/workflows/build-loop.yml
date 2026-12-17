@@ -1,19 +1,25 @@
 name: Build Loop
 
 # Builds the Loop iOS app (simulator build) on a GitHub-hosted Linux runner with build-in-docker.sh.
-# Read docs/GITHUB-ACTIONS.md first: it covers the secrets you must set and Apple's license terms.
+# Read docs/GITHUB-ACTIONS.md first: it covers where Xcode comes from and Apple's license terms.
+# Xcode.xip comes from the cache the one-off "Get Xcode (one-off)" workflow fills (key xcode-xip-<xcode_version>), or
+# from the XCODE_XIP_URL secret. This workflow never uses Apple ID secrets and never signs in to Apple.
 
 on:
   workflow_dispatch:
     inputs:
-      loop_ref:
-        description: LoopWorkspace branch or tag to build
+      branch:
+        description: "LoopWorkspace branch or tag (empty: the LOOP_BRANCH variable, else dev)"
         type: string
-        default: dev
-      loop_repo:
-        description: LoopWorkspace git URL
+        default: ""
+      loop_workspace:
+        description: "LoopWorkspace git URL (empty: the LOOP_WORKSPACE variable, else LoopKit's)"
         type: string
-        default: https://github.com/LoopKit/LoopWorkspace.git
+        default: ""
+      xcode_version:
+        description: Xcode version in the cache (as given to Get Xcode)
+        type: string
+        default: '27.0'
   # Weekly build, Mondays 05:00 UTC. Uncomment to enable (scheduled runs use the defaults).
   # schedule:
   #   - cron: '0 5 * * 1'
@@ -30,15 +36,36 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 240
     env:
-      LOOP_REF: ${{ inputs.loop_ref || 'dev' }}
-      LOOP_REPO: ${{ inputs.loop_repo || 'https://github.com/LoopKit/LoopWorkspace.git' }}
+      # Precedence: this run's input, then the repository variable (Settings > Secrets and variables > Actions >
+      # Variables), then LoopKit's LoopWorkspace on dev.
+      LOOP_BRANCH: ${{ inputs.branch || vars.LOOP_BRANCH || 'dev' }}
+      LOOP_WORKSPACE: ${{ inputs.loop_workspace || vars.LOOP_WORKSPACE || 'https://github.com/LoopKit/LoopWorkspace.git' }}
+      XCODE_VERSION: ${{ inputs.xcode_version || '27.0' }}
     steps:
-      - name: Check the secrets
+      - name: Restore Xcode.xip from the cache
+        id: xcode-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/xcode
+          key: xcode-xip-${{ env.XCODE_VERSION }}
+
+      - name: Check where Xcode comes from
         env:
+          CACHE_HIT: ${{ steps.xcode-cache.outputs.cache-hit }}
           XCODE_XIP_URL: ${{ secrets.XCODE_XIP_URL }}
         run: |
-          if [ -z "$XCODE_XIP_URL" ]; then
-            echo "::error::Repository secret XCODE_XIP_URL is not set. Add a private download URL for Xcode.xip (Settings > Secrets and variables > Actions). See docs/GITHUB-ACTIONS.md."
+          xip=""
+          if [ "$CACHE_HIT" = true ]; then
+            for f in ~/xcode/Xcode*.xip; do [ -f "$f" ] && { xip="$f"; break; }; done
+          fi
+          if [ -n "$xip" ]; then
+            echo "Xcode.xip from the cache (key xcode-xip-$XCODE_VERSION): $xip"
+            ls -lh "$xip"
+            echo "XCODE_SRC=$xip" >> "$GITHUB_ENV"
+          elif [ -n "$XCODE_XIP_URL" ]; then
+            echo "No Xcode $XCODE_VERSION in the cache: downloading it from the XCODE_XIP_URL secret."
+          else
+            echo "::error::No Xcode: the cache has no entry xcode-xip-$XCODE_VERSION and the secret XCODE_XIP_URL is not set. Run the workflow \"Get Xcode (one-off)\" first (Actions tab), with xcode_version $XCODE_VERSION, then this one again. GitHub removes cache entries not used for 7 days, so after a pause run it again. See docs/GITHUB-ACTIONS.md."
             exit 1
           fi
 
@@ -61,7 +88,8 @@ jobs:
             echo "::warning::Only ${avail_gb} GB free on /; the build needs about 50 GB and may run out of space."
           fi
 
-      - name: Download Xcode.xip
+      - name: Download Xcode.xip from XCODE_XIP_URL
+        if: env.XCODE_SRC == ''
         env:
           XCODE_XIP_URL: ${{ secrets.XCODE_XIP_URL }}
           XCODE_XIP_SHA256: ${{ secrets.XCODE_XIP_SHA256 }}

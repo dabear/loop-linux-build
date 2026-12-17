@@ -11,22 +11,14 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 export DEBIAN_FRONTEND=noninteractive   # before any apt-get: no package questions
 
-XCODE_SRC="${XCODE_SRC:?set XCODE_SRC to an Xcode.app or Xcode.xip}"
+XCODE_SRC="${XCODE_SRC:?set XCODE_SRC to an Xcode.app or Xcode.xip (none yet? see ./get-xcode.sh)}"
 [ -e "$XCODE_SRC" ] || { echo "XCODE_SRC=$XCODE_SRC does not exist" >&2; exit 1; }
 case "$XCODE_SRC" in /*) ;; *) XCODE_SRC="$PWD/$XCODE_SRC" ;; esac   # the steps below change folder
 RUNTIME_BUILD="${RUNTIME_BUILD:-24A434}"
-SIM_DIR="${SIM_DIR:-$HOME/sim}"
 
-case "$(uname -m)" in
-  aarch64) SIM_REPO=arm64sim/arm64sim; SIM_VER="${SIM_VER:-v0.16.0.5}"; ASSET="arm64sim-${SIM_VER#v}-aarch64.AppImage" ;;
-  x86_64)  SIM_REPO=x86sim/x86sim;     SIM_VER="${SIM_VER:-v0.17.0}";   ASSET="x86sim-${SIM_VER#v}-x86_64.AppImage" ;;
-  *) echo "unsupported CPU $(uname -m)" >&2; exit 1 ;;
-esac
-# SHA-256 of the default arm64 release asset (docs/PROVENANCE.md), checked on top of the release's own SHA256SUMS,
-# which comes from the same place as the download. No pin for x86Sim yet: set SIM_SHA256 to add one.
-if [ "$ASSET" = arm64sim-0.16.0.5-aarch64.AppImage ]; then
-  SIM_SHA256="${SIM_SHA256:-0e6e8ce8f8e141a57132dab63714ca6301a76264f50aed6ddd45e4b13c42d295}"
-fi
+# The simulator tool's release, pinned hash and download (shared with get-xcode.sh): sets SIM_DIR, SIM_REPO, SIM_VER, SIM.
+. "$HERE/fetch-sim.sh"
+[ -n "$SIM_REPO" ] || { echo "unsupported CPU $(uname -m)" >&2; exit 1; }
 
 step() { printf '\n== %s\n' "$*"; }
 
@@ -68,19 +60,7 @@ if [ ! -e /.dockerenv ] && [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_
 fi
 
 step "Simulator tool $SIM_REPO $SIM_VER"
-mkdir -p "$SIM_DIR"; cd "$SIM_DIR"
-if [ ! -x "squashfs-root/AppRun" ] || [ "$(cat .version 2>/dev/null)" != "$SIM_VER" ]; then
-  base="https://github.com/$SIM_REPO/releases/download/$SIM_VER"
-  curl -fsSL -o "$ASSET" "$base/$ASSET"
-  curl -fsSL -o SHA256SUMS "$base/SHA256SUMS"
-  grep " $ASSET\$" SHA256SUMS | sha256sum -c -        # refuse a download that does not match the release
-  [ -z "${SIM_SHA256:-}" ] || echo "$SIM_SHA256  $ASSET" | sha256sum -c -   # and the pinned hash, if any
-  chmod +x "$ASSET"; rm -rf squashfs-root
-  ./"$ASSET" --appimage-extract >/dev/null
-  rm -f "$ASSET"                                      # unpacked; the AppImage itself is not needed again
-  echo "$SIM_VER" > .version
-fi
-SIM="$SIM_DIR/squashfs-root/AppRun"
+fetch_sim
 
 step "Plist tools Loop's build scripts call (plutil, PlistBuddy)"
 mkdir -p "$HOME/.local/bin"

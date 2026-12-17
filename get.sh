@@ -2,8 +2,10 @@
 # One-line install and run on Linux:
 #   curl -fsSL https://raw.githubusercontent.com/dabear/loop-linux-build/main/get.sh | bash
 # Uses Docker when it is installed, else installs natively (NATIVE=1 forces that). Settings (XCODE_SRC, XCODE_FROM,
-# LOOP_REF, BUILD_ONLY, ...) pass through as environment variables:
-#   curl -fsSL .../get.sh | XCODE_FROM=me@my-mac LOOP_REF=dev bash
+# LOOP_BRANCH, BUILD_ONLY, ...) pass through as environment variables:
+#   curl -fsSL .../get.sh | XCODE_FROM=me@my-mac LOOP_BRANCH=dev bash
+# Without Xcode it stops after the clone, before any long download, and names the one-off command that downloads it
+# (get-xcode.sh, run by you); it never signs in to Apple by itself.
 set -euo pipefail
 
 # Everything is in a function so that bash reads the whole script before running any of it: under `curl | bash` a

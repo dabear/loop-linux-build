@@ -5,7 +5,7 @@
 #   VM         Lima instance name (default iossim)
 #   VM_MEMORY  memory for a new VM in GB (default 20, less on a Mac with under 28 GB)
 #   XCODE_APP  installed Xcode to take the SDK from (default: the first /Applications/Xcode*.app)
-#   LOOP_REF   LoopWorkspace branch or tag to build (default dev)
+#   LOOP_BRANCH   LoopWorkspace branch or tag to build (default dev)
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 VM="${VM:-iossim}"
@@ -13,7 +13,8 @@ if [ -z "${XCODE_APP:-}" ]; then
   for XCODE_APP in /Applications/Xcode*.app; do [ -d "$XCODE_APP" ] && break; done
 fi
 [ -d "$XCODE_APP" ] || { echo "no Xcode found in /Applications: install Xcode, or set XCODE_APP" >&2; exit 1; }
-LOOP_REF="${LOOP_REF:-dev}"
+LOOP_BRANCH="${LOOP_BRANCH:-${LOOP_REF:-dev}}"
+LOOP_WORKSPACE="${LOOP_WORKSPACE:-${LOOP_REPO:-https://github.com/LoopKit/LoopWorkspace.git}}"
 host_gb=$(( $(sysctl -n hw.memsize) / 1073741824 ))
 VM_MEMORY="${VM_MEMORY:-$(( host_gb >= 28 ? 20 : host_gb * 2 / 3 ))}"   # leave the Mac enough to keep working
 
@@ -33,7 +34,7 @@ GUEST_DIR="$GUEST_HOME/$(basename "$HERE")"   # limactl copy keeps this folder's
 limactl copy -r "$HERE" "$VM:$GUEST_HOME/"
 status=0
 limactl shell "$VM" -- bash -lc "cd $(printf %q "$GUEST_DIR") && XCODE_SRC=$(printf %q "$XCODE_APP") ./setup-linux.sh \
-  && LOOP_REF=$(printf %q "$LOOP_REF") ./build-loop.sh" || status=$?
+  && LOOP_BRANCH=$(printf %q "$LOOP_BRANCH") LOOP_WORKSPACE=$(printf %q "$LOOP_WORKSPACE") ./build-loop.sh" || status=$?
 
 mkdir -p "$HERE/out"
 limactl copy -r "$VM:$GUEST_HOME/loop-build-out/." "$HERE/out/" || [ "$status" != 0 ]

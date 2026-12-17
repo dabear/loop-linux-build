@@ -2,8 +2,8 @@
 # Build Loop on Linux for the iOS simulator and run it in Apple's simulator runtime (x86Sim / Arm64Sim).
 # Run setup-linux.sh once first. Rerunnable: it updates the checkout and rebuilds.
 #
-#   LOOP_REPO  git URL of LoopWorkspace (default LoopKit's)
-#   LOOP_REF   branch or tag to build (default dev)
+#   LOOP_WORKSPACE  git URL of LoopWorkspace (default LoopKit's)
+#   LOOP_BRANCH   branch or tag to build (default dev)
 #   SRC        checkout folder (default ~/src/LoopWorkspace)
 #   SCHEME     Xcode scheme (default LoopWorkspace)
 #   PHONE      simulator device name (default loop), MODEL its model (default "iPhone 17 Pro")
@@ -11,8 +11,9 @@
 #   BUILD_ONLY=1  stop after the build: pack Loop.app as $OUT/Loop.app.tar.gz, no simulator
 set -euo pipefail
 
-LOOP_REPO="${LOOP_REPO:-https://github.com/LoopKit/LoopWorkspace.git}"
-LOOP_REF="${LOOP_REF:-dev}"
+# LOOP_REPO / LOOP_REF: the old names, still accepted.
+LOOP_WORKSPACE="${LOOP_WORKSPACE:-${LOOP_REPO:-https://github.com/LoopKit/LoopWorkspace.git}}"
+LOOP_BRANCH="${LOOP_BRANCH:-${LOOP_REF:-dev}}"
 SRC="${SRC:-$HOME/src/LoopWorkspace}"
 SCHEME="${SCHEME:-LoopWorkspace}"
 PHONE="${PHONE:-loop}"
@@ -31,16 +32,16 @@ phone() { "$SIM" --phone "$PHONE" "$@"; }
 step() { printf '\n== %s\n' "$*"; }
 mkdir -p "$OUT"
 
-step "Source: $LOOP_REPO @ $LOOP_REF"
+step "Source: $LOOP_WORKSPACE @ $LOOP_BRANCH"
 if [ ! -d "$SRC/.git" ]; then
-  git clone --branch "$LOOP_REF" --recurse-submodules "$LOOP_REPO" "$SRC"
+  git clone --branch "$LOOP_BRANCH" --recurse-submodules "$LOOP_WORKSPACE" "$SRC"
 else
-  # Fetch from LOOP_REPO itself, so a changed LOOP_REPO takes effect. --force: loop-fixes.sh and the build change
+  # Fetch from LOOP_WORKSPACE itself, so a changed LOOP_WORKSPACE takes effect. --force: loop-fixes.sh and the build change
   # tracked files, which would otherwise make the update fail once Loop changes those files.
   if [ -n "$(git -C "$SRC" status --porcelain --ignore-submodules=none)" ]; then
-    echo "   Replacing changed files in $SRC (normally the last run's fixes; to build your own changes, use LOOP_REPO)"
+    echo "   Replacing changed files in $SRC (normally the last run's fixes; to build your own changes, use LOOP_WORKSPACE)"
   fi
-  git -C "$SRC" fetch --quiet "$LOOP_REPO" "$LOOP_REF"
+  git -C "$SRC" fetch --quiet "$LOOP_WORKSPACE" "$LOOP_BRANCH"
   git -C "$SRC" checkout --quiet --force --detach FETCH_HEAD
   git -C "$SRC" submodule update --init --recursive --force --quiet
 fi
