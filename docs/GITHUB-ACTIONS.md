@@ -111,7 +111,7 @@ Three jobs, one after the other:
 
 **Robustness.** Every step has its own time limit (the build 4 hours, the job 5 hours); downloads, image pulls and
 pushes are retried; one Build Loop run at a time per branch (later runs wait, none is cancelled). The app also records
-which run built it ([build details](../README.md#safety-note-and-build-details)).
+which run built it ([build details](HOW-IT-WORKS.md#safety-note-and-build-details)).
 
 **Permissions.** None by default. The first job may list the caches (`actions: read`; listing does not count as
 using an entry); only the image job may push packages (`packages: write`); the build job may read the repository and
@@ -167,8 +167,8 @@ A value typed when starting a run wins over the variable.
 - `xcode_version`: the Xcode version in the cache (default `27.0`)
 - `build_target`: `simulator` (default) or `device`, and `device_build_ack` for a device build (see
   [Signed builds for a real iPhone](#signed-builds-for-a-real-iphone))
-- `loop_tests`: `off` (default), `run` or `skip`: Loop's unit tests (README,
-  [Loop's unit tests](../README.md#loops-unit-tests-optional)). `run` is not verified yet and adds the iOS runtime
+- `loop_tests`: `off` (default), `run` or `skip`: Loop's unit tests
+  ([Loop's unit tests](HOW-IT-WORKS.md#loops-unit-tests-optional)). `run` is not verified yet and adds the iOS runtime
   (about 35 GB on disk), which may not fit on a standard runner.
 
 ## Get the app and run it on a Mac
@@ -188,7 +188,7 @@ A value typed when starting a run wins over the variable.
 ## Signed builds for a real iPhone
 
 With `build_target` set to `device`, Build Loop makes a signed `Loop.ipa` for real iPhones with your certificate and
-provisioning profiles (README, [Signed builds for a real iPhone](../README.md#signed-builds-for-a-real-iphone): what
+provisioning profiles ([Signed builds for a real iPhone](SIGNING.md#signed-builds-for-a-real-iphone): what
 you need, which profiles, what is checked).
 
 > **Read this first.** Loop is an automated insulin dosing app. This build uses a toolchain that neither Apple nor
@@ -213,7 +213,7 @@ you need, which profiles, what is checked).
 
 Optional repository variable: `MAIN_APP_BUNDLE_IDENTIFIER` (default `com.<TEAM_ID>.loopkit`).
 
-With the [GitHub CLI](https://cli.github.com), from the folder described in the README (nothing is pasted, nothing goes
+With the [GitHub CLI](https://cli.github.com), from the folder described in [Signed builds](SIGNING.md) (nothing is pasted, nothing goes
 into the shell's history):
 
 ```sh
@@ -238,8 +238,8 @@ mounts it read-only; the values are never command-line arguments, container vari
 even after a failure deletes the folder, and it is never part of the artifact. The artifact then contains `Loop.ipa`,
 `SAFETY-NOTICE.txt` (with the device warning) and the logs, kept for 14 days.
 
-**Not yet tested on GitHub's runners**: the device build, real signing, and installing the result on a phone (see the
-README).
+**Not yet tested on GitHub's runners**: the device build, real signing, and installing the result on a phone (see
+[Signed builds for a real iPhone](SIGNING.md)).
 
 ## Time and cost
 

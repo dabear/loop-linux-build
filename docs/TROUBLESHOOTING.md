@@ -28,7 +28,7 @@ Problems met while making this work, what caused them and what the scripts now d
 | `error: your user may not use Docker` | your user is not in the `docker` group | `sudo usermod -aG docker $USER`, log out and in again, run it again |
 | `error: Docker is not running or not reachable` | the Docker service is stopped | `sudo systemctl start docker` (or start Docker Desktop) |
 | A run fails in setup after updating these scripts | leftovers from an older version in the volume | `docker volume rm loop-linux-home` and run again (the setup starts from scratch) |
-| `error: signing files or folders are inside this project's folder` | a `.p12`, `.mobileprovision`, `.ipa`, `cert.password` or a `signing` folder in the folder that is copied into the image and to servers | move them outside it (README, "Signed builds for a real iPhone") |
+| `error: signing files or folders are inside this project's folder` | a `.p12`, `.mobileprovision`, `.ipa`, `cert.password` or a `signing` folder in the folder that is copied into the image and to servers | move them outside it ([Signed builds for a real iPhone](SIGNING.md)) |
 | `could not pull …` with `LOOP_IMAGE` set | the image name or tag is wrong, or the registry needs a login (`docker login ghcr.io`) | fix it, or unset `LOOP_IMAGE` to build the image locally |
 | `get.sh`: `could not update ~/loop-linux-build: files were changed there` | you edited the scripts in that clone | `git -C ~/loop-linux-build stash` (or move the folder away) and run again |
 | apt downloads at a few hundred KB/s although the network is fast | IPv6 to Ubuntu's archive much slower than IPv4 on that network (measured: 1.7 vs 36 MB/s) | the Dockerfile and `setup-linux.sh` make apt use IPv4 |
