@@ -125,5 +125,10 @@ step "Swift Build (Xcode projects and workspaces need it)"
 "$SIM" dev setup swiftbuild
 
 step "Check"
-"$SIM" check || true
+# The phone check reports "FAIL Runtimes" without an iOS runtime, which BUILD_ONLY skips on purpose.
+if [ "${BUILD_ONLY:-0}" = 1 ]; then
+  echo "(build only: no simulator, so only the build tools are checked)"
+else
+  "$SIM" check || true
+fi
 "$SIM" dev status || true
