@@ -142,6 +142,9 @@ To reuse an SSH connection you already have open (for example one that needed a 
 `ssh -M -S ~/.ssh/server.sock -o ControlPersist=8h user@server` and run
 `SSH="ssh -S ~/.ssh/server.sock" ./build-on-server.sh user@server`.
 
+The image has the system packages baked in, and both `docker build` and the container use the host's network (Docker's
+bridge network can be very slow behind a VPN; see [Troubleshooting](docs/TROUBLESHOOTING.md#docker)).
+
 The container keeps its downloads (simulator tool, Swift, SDK, Loop's source, build cache) in the Docker volume
 `loop-linux-home`, so the second run takes minutes. It runs with `--privileged` because the simulator tool uses user
 namespaces; use a server you trust. Note [Apple's terms](#licenses-and-apples-terms): a server that is not a Mac runs
@@ -200,7 +203,8 @@ Safe to run again: it skips what is already done.
 1. Makes `/bin/sh` bash if it is not (Debian/Ubuntu: `dash` is switched off through debconf, no prompt).
    On Ubuntu 24.04+ it also allows unprivileged user namespaces, with a file in `/etc/sysctl.d/`.
 2. Installs system packages with `dnf` or `apt-get`: OpenSSL 3, Vulkan (with Mesa's CPU renderer), compilers, and the
-   libraries swift.org's Swift and the simulator tool need.
+   libraries swift.org's Swift and the simulator tool need. `apt` is told to use IPv4, since on some networks IPv6 to
+   Ubuntu's archive is many times slower.
 3. Downloads the simulator tool's AppImage from its GitHub release, **checks its SHA-256** against the release's
    `SHA256SUMS`, and unpacks it to `~/sim`.
 4. Installs `tools/plutil` to `~/.local/bin` and `tools/PlistBuddy` to `/usr/libexec/PlistBuddy`, where Loop's build
