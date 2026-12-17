@@ -48,3 +48,22 @@ Problems met while making this work, what caused them and what the scripts now d
 
 More entries are added as the Loop build is tested. See also [BLOCKERS.md](BLOCKERS.md), a review of Loop's targets
 against the simulator tool's documented limits, written before the first build.
+
+## Free up disk space
+
+A first build uses about 60 GB. What takes the space, and how to remove it (each can be downloaded or built again by
+the next run):
+
+| What | About | Remove with |
+|---|---|---|
+| Docker volume with the toolchain, Loop's source and build | 30 to 40 GB | `docker volume rm loop-linux-home` |
+| Docker image | 2 to 3 GB | `docker rmi loop-linux-build` |
+| Old Docker images and build cache from earlier versions | varies | `docker image prune` (only unused images) |
+| Xcode | 10 GB (`Xcode.app`) or 3.5 GB (`.xip`) | delete it from `~/xcode` or `~/Downloads` (the next build stops and asks for it) |
+| Results | about 100 MB | `rm -r ~/loop-linux-build/out` |
+| Native setup (no Docker) | 30 to 40 GB | `rm -rf ~/sim ~/.local/share/x86sim ~/.local/share/x86sim-dev ~/.local/swift-* ~/src/LoopWorkspace` |
+| Mac VM (Lima) | up to 250 GB disk image, grows as used | `limactl delete --force iossim` |
+| Simulator phone on the Mac | about 1 GB | the `xcrun simctl delete …` command `run-in-apple-simulator.sh` prints |
+
+`docker system df` shows what Docker uses.
+

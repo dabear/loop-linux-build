@@ -103,7 +103,7 @@ steps 3, 5 and 6 are replaced by a Release build for real iPhones and `sign-loop
 | `sign-loop.sh` | Signs a device build of Loop with your certificate and profiles into `Loop.ipa`, with checks before and after |
 | `tools/loop-signing.py` | Profile matching, entitlement checks and signature read-back for `sign-loop.sh` |
 | `run-in-apple-simulator.sh` | On a Mac: installs a simulator build on a freshly erased iPhone in Apple's Simulator, launches it, takes a screenshot |
-| `run-in-lima.sh` | On a Mac: creates a Fedora Linux VM with [Lima](https://lima-vm.io) and runs the two scripts in it |
+| `run-in-lima.sh` | On a Mac: creates a Fedora Linux VM with [Lima](https://lima-vm.io), builds Loop in it, then runs it in the Mac's Simulator |
 | `tools/plutil`, `tools/PlistBuddy` | Small Python stand-ins for two macOS tools that Loop's build scripts call |
 | `tests/run.sh` | Compares the stand-ins with Apple's real tools (run on a Mac) |
 | `tests/get-xcode-flow.sh` | Tests `get-xcode.sh` and the "no Xcode" stops with stand-ins (no Apple sign-in, no network) |

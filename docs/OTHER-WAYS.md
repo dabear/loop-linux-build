@@ -4,7 +4,7 @@ Other ways to build Loop than the Linux computer with Docker in the [README](../
 
 | You have | Run | What happens |
 |---|---|---|
-| A Mac with Xcode | `./run-in-lima.sh` | builds Loop in a Linux VM on the Mac, runs it there ([Option A](#option-a-on-a-mac-in-a-linux-vm)) |
+| A Mac with Xcode | `./run-in-lima.sh` | builds Loop in a Linux VM on the Mac, then runs it in the Mac's Simulator on an erased iPhone ([Option A](#option-a-on-a-mac-in-a-linux-vm)) |
 | A Mac with Xcode, and a Linux server with Docker | `./build-on-server.sh user@server` | builds Loop on the server in Docker, brings the app back, runs it in the Mac's Simulator on a freshly erased iPhone ([Option B](#option-b-on-a-linux-server-with-docker-run-on-the-mac)) |
 | A Linux computer without Docker | `curl -fsSL https://raw.githubusercontent.com/dabear/loop-linux-build/main/get.sh \| NATIVE=1 bash` | installs the tools on the host itself, then builds Loop ([Option C](#option-c-on-a-linux-computer-without-docker)) |
 | A Linux-built `Loop.app.tar.gz` | `./run-in-apple-simulator.sh Loop.app.tar.gz` | installs it on a freshly erased iPhone in the Mac's Simulator |
@@ -31,8 +31,10 @@ reading of [Apple's terms](HOW-IT-WORKS.md#licenses-and-apples-terms); decide fo
    The first run installs [Lima](https://lima-vm.io), creates a Fedora VM called `iossim` (8 CPUs, 20 GB memory or
    less on a Mac with under 28 GB, 250 GB disk, grows as needed), and runs the setup and the build inside it. It
    takes a while the first time: roughly 10 minutes of downloads, 10 minutes of toolchain setup, then the Loop build.
-5. **Look at the result** in `out/`: `build.log`, `loop-running.png` (a screenshot of Loop in the simulator) and
-   `app.log`.
+5. **Look at the result:** when the build is done, the script runs Loop in Apple's Simulator on this Mac, on an
+   erased iPhone called "Loop Linux build". `out/` has `Loop.app.tar.gz`, `build.log` and `apple-sim-screenshot.png`.
+   `NO_SIM=1` stops after the build; `BUILD_ONLY=0` also tries the simulator inside the VM (it does not finish booting
+   on Apple silicon yet).
 
 To build again later (for example a newer Loop), run `./run-in-lima.sh` again; finished setup steps are skipped.
 To build a different branch: `LOOP_BRANCH=main ./run-in-lima.sh`.
