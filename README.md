@@ -51,8 +51,8 @@ development.
    ```sh
    curl -fsSL https://raw.githubusercontent.com/dabear/loop-linux-build/main/get.sh | bash
    ```
-3. Wait. The first time takes about 20 to 30 minutes (measured: about 20 on a 4-core server), most of it setting up
-   the build tools. Later runs reuse that and take a few minutes.
+3. Wait. The first time takes about 35 minutes (measured: 34 on a 4-core server, of which 13 build the Docker image
+   from Ubuntu's pinned package snapshot). Later runs reuse all that and take a few minutes.
 4. Find the result in `~/loop-linux-build/out/Loop.app.tar.gz`. That is Loop, built for the simulator.
 5. On a Mac with Xcode, get this repository (`git clone https://github.com/dabear/loop-linux-build.git`) and copy
    `Loop.app.tar.gz` into it.
