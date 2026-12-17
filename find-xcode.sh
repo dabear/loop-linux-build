@@ -15,8 +15,12 @@ find_xcode() {
   return 1
 }
 
+# On GitHub Actions, also as an annotation, so the reason shows at the top of the run.
+gha_error() { if [ "${GITHUB_ACTIONS:-}" = true ]; then echo "::error::$*" >&2; fi; }   # stderr: not captured by $(...)
+
 # What to do when no Xcode is found: for die "$(no_xcode_help)"
 no_xcode_help() {
+  gha_error "No Xcode found for the iOS SDK. Run the workflow \"Get Xcode (one-off)\" or set XCODE_SRC / the XCODE_XIP_URL secret; see docs/GITHUB-ACTIONS.md."
   cat <<EOF
 no Xcode found (looked in ~/Downloads/Xcode*.xip, ~/xcode/Xcode*.xip and *.app, ~/Xcode*.app, /opt/Xcode*.app).
   The build never signs in to Apple by itself. Get Xcode once, then run this again; any one of:
@@ -31,7 +35,7 @@ EOF
 
 resolve_xcode() {
   if [ -n "${XCODE_SRC:-}" ]; then
-    [ -e "$XCODE_SRC" ] || { echo "XCODE_SRC=$XCODE_SRC does not exist" >&2; return 1; }
+    [ -e "$XCODE_SRC" ] || { gha_error "XCODE_SRC=$XCODE_SRC does not exist"; echo "XCODE_SRC=$XCODE_SRC does not exist" >&2; return 1; }
     case "$XCODE_SRC" in /*) ;; *) XCODE_SRC="$PWD/$XCODE_SRC" ;; esac   # later steps change folder
     return 0
   fi
