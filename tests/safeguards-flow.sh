@@ -174,6 +174,8 @@ check "device build, SKIP_LOOP_TESTS=1: said so, the device build goes ahead" ev
 : >"$T/stub.log"
 run gate-off "${BL[@]}" "${DEV[@]}" -- "$ROOT/build-loop.sh"
 check "device build by default: the gate is off, said so, no test run" eval 'has "$T/gate-off.out" "not run: off by default" && ! grep -q " test " "$T/stub.log" && has "$T/out/SAFETY-NOTICE.txt" "signed build for a real iPhone"'
+check "device builds: MAIN_APP_BUNDLE_IDENTIFIER written once to LoopConfigOverride.xcconfig, also after several runs" eval '[ "$(grep -cxF "MAIN_APP_BUNDLE_IDENTIFIER = com.TESTA12345.loopkit" "$T/home/src/LoopWorkspace/LoopConfigOverride.xcconfig")" = 1 ] &&
+  [ "$(grep -cxF "// >>> loop-linux-build device build" "$T/home/src/LoopWorkspace/LoopConfigOverride.xcconfig")" = 1 ]'
 
 echo "== build-in-docker.sh: prebuilt image, local build, signing files (docker stand-in)"
 cat >"$T/bin/docker" <<'EOF'
@@ -361,10 +363,10 @@ run summary-dev "${SUM[@]}" OUTCOME=failure BUILD_TARGET=device PRIVATE_REPO=fal
 check "summary, device build in a public repository: failed, and anyone can download the .ipa" eval 'has "$s" "device build: FAILED" &&
   has "$s" "This repository is public: anyone can download this run" && has "$s" "PUBLIC-anyone-can-download"'
 step_script build-loop.yml "Start" && cp "$T/step.sh" "$T/start.sh"
-run name-pub BUILD_TARGET=device PRIVATE_REPO=false RUN=7-1 GITHUB_ENV="$T/env-pub" -- bash -e "$T/start.sh"
-run name-priv BUILD_TARGET=device PRIVATE_REPO=true RUN=7-1 GITHUB_ENV="$T/env-priv" -- bash -e "$T/start.sh"
+run name-pub BUILD_TARGET=device PRIVATE_REPO=false KEEP_IPA=true RUN=7-1 GITHUB_ENV="$T/env-pub" -- bash -e "$T/start.sh"
+run name-priv BUILD_TARGET=device PRIVATE_REPO=true KEEP_IPA=true RUN=7-1 GITHUB_ENV="$T/env-priv" -- bash -e "$T/start.sh"
 run name-sim BUILD_TARGET=simulator RUN=7-1 GITHUB_ENV="$T/env-sim" -- bash -e "$T/start.sh"
-check "artifact names: a public repository's device .ipa says that anyone can download it" eval 'grep -qxF "ARTIFACT=loop-linux-build-device-ipa-7-1-PUBLIC-anyone-can-download" "$T/env-pub" &&
+check "artifact names: a public repository's device build has only logs (no .ipa) and says that anyone can download it" eval 'grep -qxF "ARTIFACT=loop-linux-build-device-logs-7-1-PUBLIC-anyone-can-download" "$T/env-pub" &&
   grep -qxF "ARTIFACT=loop-linux-build-device-ipa-7-1" "$T/env-priv" && grep -qxF "ARTIFACT=loop-linux-build-simulator-7-1" "$T/env-sim"'
 
 echo; echo "passed $pass, failed $failed"

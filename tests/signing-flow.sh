@@ -331,7 +331,10 @@ all_targets() {
 check "every target matched to its profile with Loop's entitlements" all_targets
 check "the app requests HealthKit, NFC, Siri, push, time-sensitive and the app group" has "$out" \
   "entitlements: aps-environment, com.apple.developer.healthkit, com.apple.developer.healthkit.access, com.apple.developer.healthkit.background-delivery, com.apple.developer.nfc.readersession.formats, com.apple.developer.siri, com.apple.developer.usernotifications.time-sensitive, com.apple.security.application-groups"
-check "xcodebuild: Release, generic/platform=iOS, signing off, the team's bundle IDs" eval 'grep "^X86SIM:" "$STUB_LOG" | grep -F "[tool] [xcodebuild] [-workspace] [LoopWorkspace.xcworkspace]" | grep -F "[-configuration] [Release] [-destination] [generic/platform=iOS]" | grep -F "[CODE_SIGNING_ALLOWED=NO]" | grep -F "[MAIN_APP_BUNDLE_IDENTIFIER=$MAIN] [DEVELOPMENT_TEAM=$TEAM]" | grep -qF "[build]"'
+check "xcodebuild: Release, generic/platform=iOS, signing off, the team" eval 'grep "^X86SIM:" "$STUB_LOG" | grep -F "[tool] [xcodebuild] [-workspace] [LoopWorkspace.xcworkspace]" | grep -F "[-configuration] [Release] [-destination] [generic/platform=iOS]" | grep -F "[CODE_SIGNING_ALLOWED=NO]" | grep -F "[DEVELOPMENT_TEAM=$TEAM] [LOOP_DEVELOPMENT_TEAM=$TEAM]" | grep -qF "[build]"'
+check "the bundle ID goes into LoopConfigOverride.xcconfig, not on the command line (Loop adds .Loop, as the browser build)" eval '! grep "^X86SIM:" "$STUB_LOG" | grep -qF "MAIN_APP_BUNDLE_IDENTIFIER=" &&
+  [ "$(grep -cxF "MAIN_APP_BUNDLE_IDENTIFIER = $MAIN" "$T/home/src/LoopWorkspace/LoopConfigOverride.xcconfig")" = 1 ] && has "$out" "MAIN_APP_BUNDLE_IDENTIFIER = $MAIN in LoopConfigOverride.xcconfig"'
+check "no signing-summary.md when the checks after signing fail" eval '[ ! -e "$T/out/signing-summary.md" ]'
 grep '^RCODESIGN: \[sign\]' "$STUB_LOG" | sed 's/.* \[\([^]]*\)\]$/\1/; s|.*/Payload/||' >"$T/order"
 { head -n 2 "$T/order" | LC_ALL=C sort; tail -n +3 "$T/order"; } >"$T/order.sorted"   # the first two: in folder order
 printf '%s\n' "Loop.app/Frameworks/LoopKit.framework" "Loop.app/Frameworks/libswiftFake.dylib" \

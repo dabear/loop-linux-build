@@ -86,8 +86,9 @@ a public repository.
 
 The `plutil` and `PlistBuddy` stand-ins match Apple's tools on 124 test cases (`tests/run.sh`, run on a Mac).
 
-Signed device builds are tested only with stand-ins so far (`tests/signing-flow.sh`, 45 checks, on a Mac); a real device
-build and signing are not yet verified ([details](SIGNING.md#signed-builds-for-a-real-iphone)).
+Signed device builds are tested only with stand-ins so far (`tests/signing-flow.sh`, 47 checks, on a Mac;
+`tests/match-flow.sh`, 64 checks, on Linux or a Mac, for the browser-build secrets with fastlane match); a real device
+build, real signing and a real fastlane match run are not yet verified ([details](SIGNING.md#signed-builds-for-a-real-iphone)).
 
 Tested only with stand-ins (`tests/safeguards-flow.sh`, on Linux or a Mac): the safety note, the build details in the
 app (with a minimal copy of Loop's `capture-build-details.sh`), the test step and the device gate, the signing-file

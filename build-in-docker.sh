@@ -85,7 +85,7 @@ step "Setup and build in the container (the first run can take 30 minutes or mor
 echo "   Only progress lines are shown here; the full log is saved to out/container.log at the end."
 docker rm -f "$NAME" >/dev/null 2>&1 || true   # a container left over from an earlier run
 # Results from an earlier run must not pass for this run's.
-rm -f "$OUTDIR"/{Loop.app.tar.gz,Loop.ipa,build.log,container.log,revision.txt,app.log,loop-running.png,SAFETY-NOTICE.txt,loop-tests.txt,test.log}
+rm -f "$OUTDIR"/{Loop.app.tar.gz,Loop.ipa,signing-summary.md,build.log,container.log,revision.txt,app.log,loop-running.png,SAFETY-NOTICE.txt,loop-tests.txt,test.log}
 # --privileged: the simulator tool uses user namespaces. It gives the container full access to this computer, so only
 # this project's scripts run in it. Only Xcode itself is mounted, read-only (and for a device build SIGNING_DIR,
 # read-only, at /run/signing: the certificate and its password are files there, never container variables).

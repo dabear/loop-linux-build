@@ -1,0 +1,30 @@
+# loop-linux-build: used only by .github/scripts/match-signing.sh (workflow "2 · Build Loop", device builds with your
+# Loop browser-build secrets). It fetches the App Store certificate and profiles that LoopWorkspace's browser build
+# keeps in your private Match-Secrets repository, read-only: nothing is created, renewed or revoked.
+# The match call is LoopWorkspace's own (fastlane/Fastfile, lane build_loop: type appstore, the API key from
+# FASTLANE_KEY_ID / FASTLANE_ISSUER_ID / FASTLANE_KEY, the same six bundle IDs), plus readonly and output_path. Git's
+# authorization comes from the environment (GIT_CONFIG_*), not from git_basic_authorization, so that it is never part
+# of a command line. Every value comes from the environment, set by match-signing.sh; nothing here prints one.
+
+default_platform(:ios)
+
+platform :ios do
+  lane :loop_linux_signing do
+    api_key = app_store_connect_api_key(
+      key_id: ENV["FASTLANE_KEY_ID"],
+      issuer_id: ENV["FASTLANE_ISSUER_ID"],
+      key_content: ENV["FASTLANE_KEY"]
+    )
+
+    match(
+      type: "appstore",
+      readonly: true,
+      storage_mode: "git",
+      git_url: ENV["LLB_MATCH_GIT_URL"],
+      team_id: ENV["TEAMID"],
+      api_key: api_key,
+      app_identifier: ENV["LLB_APP_IDENTIFIERS"].split(","),
+      output_path: ENV["LLB_MATCH_OUTPUT"]
+    )
+  end
+end

@@ -2,7 +2,8 @@
 # Sign an unsigned device build of Loop (build-loop.sh with BUILD_TARGET=device makes one) and pack it as an .ipa, as
 # Xcode's manual signing would: every bundle with its own provisioning profile and the entitlements Loop's project asks
 # for, each checked against that profile first. Afterwards the signatures are read back from the .ipa and checked.
-# Details: docs/SIGNING-DESIGN.md.
+# Development, Ad Hoc and App Store profiles (with an Apple Development or Apple Distribution certificate) are all
+# accepted, with the same checks. Details: docs/SIGNING-DESIGN.md.
 #
 #   usage: ./sign-loop.sh Loop.app out/Loop.ipa
 #   SIGNING_DIR, TEAM_ID, MAIN_APP_BUNDLE_IDENTIFIER, DEVICE_BUILD_ACK=1   see device-build.sh
@@ -37,6 +38,10 @@ for t in openssl python3 zip unzip; do command -v "$t" >/dev/null || die "$t is 
 case "$IPA" in /*) ;; *) IPA="$PWD/$IPA" ;; esac
 
 SIGN="$(cd "$SIGNING_DIR" && pwd -P)"
+# What was checked (certificate name, bundle IDs, profiles, expiry, entitlements; no key, no password), written next to
+# the .ipa only once the signed app has passed the checks afterwards
+SUMMARY="$(dirname "$IPA")/signing-summary.md"
+rm -f "$SUMMARY"
 
 step "Check the profiles and the entitlements (nothing is signed if this fails)"
 mkdir "$TMP/plan"
@@ -83,5 +88,6 @@ if ! python3 "$HERE/tools/loop-signing.py" verify "$TMP/check/Payload/$(basename
   die "the signed app failed the checks above, so no .ipa was kept"
 fi
 mv "$IPA.partial" "$IPA"
-echo "signed: $IPA ($(du -h "$IPA" | cut -f1))"
+cp "$TMP/plan/summary.md" "$SUMMARY"
+echo "signed: $IPA ($(du -h "$IPA" | cut -f1)); what was checked: $SUMMARY"
 [ -n "${DEVICE_WARNED:-}" ] || device_warning end

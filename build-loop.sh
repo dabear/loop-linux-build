@@ -66,9 +66,11 @@ if [ "$BUILD_TARGET" = simulator ]; then
   BUILD_SETTINGS="${BUILD_SETTINGS:-$SIM_SETTINGS}"
   TEST_SETTINGS="$BUILD_SETTINGS"
 else
-  # A device build: bundle IDs, app group and team from your signing inputs, as LoopConfigOverride.xcconfig sets them
+  # A device build: the team from your signing inputs. MAIN_APP_BUNDLE_IDENTIFIER goes into LoopConfigOverride.xcconfig
+  # instead (set_device_identifiers), as in LoopKit's browser build: on the command line it would replace the
+  # "$(inherited).Loop" Loop's project adds, and the bundle IDs and app group would not be the browser build's.
   BUILD_SETTINGS="${BUILD_SETTINGS:-IPHONEOS_DEPLOYMENT_TARGET=17.6 WATCHOS_DEPLOYMENT_TARGET=10.6}"
-  BUILD_SETTINGS="$BUILD_SETTINGS MAIN_APP_BUNDLE_IDENTIFIER=$MAIN_APP_BUNDLE_IDENTIFIER DEVELOPMENT_TEAM=$TEAM_ID LOOP_DEVELOPMENT_TEAM=$TEAM_ID"
+  BUILD_SETTINGS="$BUILD_SETTINGS DEVELOPMENT_TEAM=$TEAM_ID LOOP_DEVELOPMENT_TEAM=$TEAM_ID"
   TEST_SETTINGS="$SIM_SETTINGS"   # the tests run in the simulator, unsigned
 fi
 SIM="${SIM:-${SIM_DIR:-$HOME/sim}/squashfs-root/AppRun}"
@@ -119,6 +121,18 @@ run_loop_tests() {
     echo "error: Loop's tests failed (exit $rc); see $OUT/test.log" >&2
     return 1
   fi
+}
+
+# A device build's identifiers, where LoopWorkspace sets them (its LoopConfigOverride.xcconfig, included last by
+# Loop.xcconfig): MAIN_APP_BUNDLE_IDENTIFIER (default com.$TEAM_ID.loopkit). Loop's project adds ".Loop", so the app is
+# com.TEAMID.loopkit.Loop, its extensions below it and the app group group.com.TEAMID.loopkit.LoopGroup: the identifiers
+# LoopKit's browser build registers (LoopWorkspace fastlane/Fastfile) and LoopDocs has you set up. Rewritten each run.
+set_device_identifiers() {
+  local f="$SRC/LoopConfigOverride.xcconfig" begin="// >>> loop-linux-build device build" end="// <<< loop-linux-build"
+  [ -f "$f" ] || : >"$f"
+  awk -v b="$begin" -v e="$end" '$0 == b { skip = 1 } !skip { print } $0 == e { skip = 0 }' "$f" >"$f.tmp" && mv "$f.tmp" "$f"
+  printf '%s\nMAIN_APP_BUNDLE_IDENTIFIER = %s\n%s\n' "$begin" "$MAIN_APP_BUNDLE_IDENTIFIER" "$end" >>"$f"
+  echo "   MAIN_APP_BUNDLE_IDENTIFIER = $MAIN_APP_BUNDLE_IDENTIFIER in LoopConfigOverride.xcconfig (Loop adds .Loop: the app is $MAIN_APP_BUNDLE_IDENTIFIER.Loop)"
 }
 
 # When the tests are not run: why, in loop-tests.txt and the output
@@ -205,7 +219,8 @@ if [ "$BUILD_TARGET" = device ]; then
     note_tests_not_run
   fi
   step "Build (scheme $SCHEME, Release for real iPhones, unsigned: signed in the next step)"
-  rm -f "$OUT/Loop.ipa" "$OUT/Loop.app.tar.gz"   # a result from an earlier run must not pass for this one's
+  rm -f "$OUT/Loop.ipa" "$OUT/Loop.app.tar.gz" "$OUT/signing-summary.md"   # an earlier run's result must not pass for this one's
+  set_device_identifiers
   DERIVED="${DERIVED_DATA:-$HOME/.cache/loop-linux-build/DerivedData-device}"
   start=$(date +%s)
   # The call x86Sim's own device mode makes (docs/SIGNING-DESIGN.md, section 1): `x86sim dev build` has no device mode

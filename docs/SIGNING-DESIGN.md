@@ -83,11 +83,17 @@ the entitlements and the CMS certificates (`reader.rs`).
   `destination: 'generic/platform=iOS'`, `export_method: "app-store"`, `Loop.ipa`). The `.ipa` goes to TestFlight.
 
 Bundle ids and entitlements in Loop's project (`Loop.xcodeproj/project.pbxproj`, `Loop.xcconfig`):
-`MAIN_APP_BUNDLE_IDENTIFIER = com.${DEVELOPMENT_TEAM}.loopkit`, `APP_GROUP_IDENTIFIER =
-"group.$(MAIN_APP_BUNDLE_IDENTIFIER)Group"`, signing `Automatic`, `CODE_SIGN_IDENTITY = "Apple Development"`, team
-`$(LOOP_DEVELOPMENT_TEAM)` (empty unless set in `LoopConfigOverride.xcconfig`).
+`MAIN_APP_BUNDLE_IDENTIFIER = com.${DEVELOPMENT_TEAM}.loopkit` in `Loop.xcconfig`, and the project-level build
+configurations (based on `Loop.xcconfig`) add to it: `MAIN_APP_BUNDLE_IDENTIFIER = "$(inherited).Loop"` (Loop
+`85558f84`, `project.pbxproj` lines 4706, 4817, 5236). So every target sees **MAIN = `com.TEAMID.loopkit.Loop`**, and
+`APP_GROUP_IDENTIFIER = "group.$(MAIN_APP_BUNDLE_IDENTIFIER)Group"` is `group.com.TEAMID.loopkit.LoopGroup`: the IDs
+LoopKit's Fastfile registers and LoopWorkspace's `fastlane/testflight.md` ("Create App Group") has users set up. A value
+given on xcodebuild's **command line** would replace that `$(inherited).Loop` (command-line settings override all
+levels), so device builds here write `MAIN_APP_BUNDLE_IDENTIFIER` into `LoopConfigOverride.xcconfig` instead (section 6).
+Signing `Automatic`, `CODE_SIGN_IDENTITY = "Apple Development"`, team `$(LOOP_DEVELOPMENT_TEAM)` (empty unless set in
+`LoopConfigOverride.xcconfig`).
 
-| Target | Bundle id (MAIN = `MAIN_APP_BUNDLE_IDENTIFIER`) | `CODE_SIGN_ENTITLEMENTS` | Branches |
+| Target | Bundle id (MAIN = the effective `MAIN_APP_BUNDLE_IDENTIFIER`, see above) | `CODE_SIGN_ENTITLEMENTS` | Branches |
 |---|---|---|---|
 | Loop | MAIN | `$(LOOP_ENTITLEMENTS)` = `Loop/Loop.entitlements` | dev, main |
 | Loop Intent Extension | MAIN`.Loop-Intent-Extension` | `Loop Intent Extension/Loop Intent Extension.entitlements` | dev, main |
@@ -107,8 +113,9 @@ Bundle ids and entitlements in Loop's project (`Loop.xcodeproj/project.pbxproj`,
 ```
 build-loop.sh (BUILD_TARGET=device, DEVICE_BUILD_ACK=1)
   device-build.sh: opt-in, warning, input checks (before the clone)
+  LoopConfigOverride.xcconfig: MAIN_APP_BUNDLE_IDENTIFIER (Loop adds .Loop)
   x86sim tool xcodebuild … -configuration Release -destination generic/platform=iOS CODE_SIGNING_ALLOWED=NO build
-      MAIN_APP_BUNDLE_IDENTIFIER, DEVELOPMENT_TEAM, LOOP_DEVELOPMENT_TEAM = the signing inputs
+      DEVELOPMENT_TEAM, LOOP_DEVELOPMENT_TEAM = the signing inputs
   sign-loop.sh Loop.app out/Loop.ipa
       tools/loop-signing.py plan     bundles -> profiles -> entitlements; all checks; nothing signed on failure
       rcodesign sign --shallow …     frameworks, then extensions, watch app, app (inside-out), profiles embedded
@@ -128,7 +135,8 @@ SIGNING_DIR/cert.p12                    certificate + private key (mode 0600)
 SIGNING_DIR/cert.password               its password, one line (mode 0600)
 SIGNING_DIR/profiles/*.mobileprovision  one profile per bundle id (file names do not matter)
 TEAM_ID                                 10 characters; not secret (it is in every signed app)
-MAIN_APP_BUNDLE_IDENTIFIER              default com.$TEAM_ID.loopkit, as Loop.xcconfig
+MAIN_APP_BUNDLE_IDENTIFIER              default com.$TEAM_ID.loopkit, as Loop.xcconfig; the app is then
+                                        com.$TEAM_ID.loopkit.Loop (section 2)
 ```
 
 **Matching and checks (before anything is signed).** For each bundle in the built app (app, `PlugIns/*.appex`,
@@ -137,7 +145,12 @@ MAIN_APP_BUNDLE_IDENTIFIER              default com.$TEAM_ID.loopkit, as Loop.xc
 
 - the profile's `TeamIdentifier` and the team prefix of its `application-identifier` must be `TEAM_ID`;
 - it must list the certificate of `cert.p12` in `DeveloperCertificates`, and not be expired;
-- the bundle id must start with `MAIN_APP_BUNDLE_IDENTIFIER` and be one of the table above; its entitlements file is
+- the certificate's kind, when its common name says it (`Apple Development` / `iPhone Developer`, `Apple Distribution`
+  / `iPhone Distribution`), must fit the profile's: Development profiles with a development certificate, Ad Hoc, App
+  Store and Enterprise ones with a distribution certificate. Both kinds are accepted, with all the other checks;
+- the app's bundle id must be `MAIN_APP_BUNDLE_IDENTIFIER` + `.Loop` (an xcconfig value, as in LoopKit's builds) or
+  `MAIN_APP_BUNDLE_IDENTIFIER` itself (a command-line value); the other bundle ids must start with the app's and be one
+  of the table above; its entitlements file is
   read from the Loop checkout, `$(APP_GROUP_IDENTIFIER)`, `$(MAIN_APP_BUNDLE_IDENTIFIER)`, `$(PRODUCT_BUNDLE_IDENTIFIER)`,
   `$(TeamIdentifierPrefix)`, `$(AppIdentifierPrefix)` and `$(DEVELOPMENT_TEAM)` filled in (an unknown `$(…)` fails);
 - **every requested entitlement must be allowed by the profile**: the key present; `true` granted for a `true`; each
@@ -152,7 +165,9 @@ profile is printed: Development / Ad Hoc (installs on the devices it lists), App
 (code directory identifier and team, entitlements blob, CMS blob), compares the entitlements with the plan and
 `embedded.mobileprovision` with the chosen profile, and checks with `openssl` that the CMS signature carries the
 `cert.p12` certificate (an ad-hoc signature fails). Every framework and dylib must be signed. Then `rcodesign verify`
-on each executable. The `.ipa` is deleted when a check fails.
+on each executable. The `.ipa` is deleted when a check fails. Only when all checks pass, `sign-loop.sh` writes
+`signing-summary.md` next to it (`loop-signing.py plan` makes it): the certificate's common name and end date, the team,
+and per bundle its id, profile name, kind, expiry and the entitlements checked. No key, no password.
 
 **Opt-in and warnings.** `BUILD_TARGET=simulator` stays the default and unchanged. `BUILD_TARGET=device` stops unless
 `DEVICE_BUILD_ACK=1` (GitHub Actions: an input that must be ticked), and prints the warning above at the start and the
@@ -177,17 +192,22 @@ containers do not have, and Loop's tests have not been run with x86Sim yet. Ever
 **build-on-server.sh** copies `SIGNING_DIR` to `~/.loop-linux-signing` on the server (0700/0600, over SSH) for the
 run and deletes it afterwards, also on failure.
 
-**GitHub Actions.** Secrets `SIGNING_P12_BASE64`, `SIGNING_P12_PASSWORD`, `SIGNING_PROFILES_TAR_BASE64`, `TEAM_ID`;
-decoded only in the build job into a 0700 folder under `$RUNNER_TEMP` (files 0600), masked, removed in an `always()`
-step, never uploaded. Artifacts of a public repository can be downloaded by anyone with read access, which is everyone:
+**GitHub Actions.** Two sources for the signing files (input `signing_secrets`): the Loop browser-build secrets with
+fastlane match (`loop-browser-build`, the default; section 6), or the secrets `SIGNING_P12_BASE64`,
+`SIGNING_P12_PASSWORD`, `SIGNING_PROFILES_TAR_BASE64`, `TEAM_ID` (`signing-files`). Either way they exist only in the
+build job, in a 0700 folder under `$RUNNER_TEMP` (files 0600), masked, removed in an `always()` step, never uploaded.
+The signed `Loop.ipa` is deleted after the checks unless the repository is private and the input `keep_ipa` is ticked
+(section 6). Artifacts of a public repository can be downloaded by anyone with read access, which is everyone:
 the workflow warns at the start, the run summary says so, the artifact's name ends in `-PUBLIC-anyone-can-download`,
 and the docs recommend a private repository for device builds. The workflow has no `pull_request` trigger. A secret holds at most 48 KB, so
 the profiles' tar may be compressed (`tar -xf` detects gzip or xz; xz shrinks six profiles well, as they share Apple's
 certificate chain).
 
-## 4. App Store Connect API key: not implemented
+## 4. App Store Connect API key: no provisioning here
 
-x86Sim's automatic provisioning does not fit Loop cleanly:
+The key is used only read-only, by fastlane match, to fetch what LoopWorkspace's workflows already made (section 6).
+Nothing here registers identifiers or creates certificates or profiles. x86Sim's automatic provisioning does not fit
+Loop cleanly:
 
 - it is wired to xtool projects (`ship`, `device`), not to an Xcode workspace (section 1);
 - it enables only push, Sign in with Apple, Associated Domains and the App Groups capability (`asc.rs`); Loop also needs
@@ -201,7 +221,8 @@ the Apple Developer portal and give them to this build as files. That keeps the 
 
 ## 5. What is tested and what is not
 
-Tested here (macOS, no Docker, no Apple credentials; `tests/signing-flow.sh`, 45 checks, all passing): the opt-in, the
+Tested here (macOS, no Docker, no Apple credentials; `tests/signing-flow.sh`, 47 checks, all passing; for section 6
+`tests/match-flow.sh`, see there): the opt-in, the
 input checks, profile matching (exact and wildcard), entitlement checks with Loop's real entitlements files (LoopKit/Loop
 `813f07cb`), wrong team, missing or foreign certificate, expiry, wrong password, the whole `build-loop.sh` device path
 with an x86sim stand-in, the order and arguments of the rcodesign calls (a stand-in that signs ad hoc with macOS
@@ -216,3 +237,101 @@ does not change what is tested.
 Not tested: the Release device build of Loop with x86Sim (watchOS device SDK, Swift Build without signing), real
 rcodesign signing with a p12, the CMS certificate check against a real signature, `rcodesign verify`, Apple-issued
 profiles, installing the `.ipa` on an iPhone, the Docker and GitHub Actions runs.
+
+## 6. Drop-in phase 1: the Loop browser-build secrets on GitHub Actions
+
+Goal: a user who already builds Loop with LoopKit's browser build (GitHub Actions in a LoopWorkspace fork, TestFlight)
+gets a signed build here with **nothing new**: the same six secrets, the same identifiers, the same App Group, the
+same certificate and profiles. Read-only research, 2026-12-17, LoopKit/LoopWorkspace `dev` at `b5bcc626`, Loop
+`85558f84`.
+
+### What LoopWorkspace does
+
+- **Secrets** (`fastlane/testflight.md`, "Save 6 Secrets"; `.github/workflows/build_loop.yml`, job `build`, `env:`;
+  `.github/workflows/validate_secrets.yml`): `TEAMID`, `FASTLANE_KEY_ID`, `FASTLANE_ISSUER_ID`, `FASTLANE_KEY` (an App
+  Store Connect API key, the text of its `.p8` file), `GH_PAT` (a GitHub token with the `repo` scope, `workflow` too),
+  `MATCH_PASSWORD`. `testflight.md` has the key made with "Admin" access; `validate_secrets.yml` checks `TEAMID`'s
+  length and characters and that the key ID, issuer ID and key are well-formed.
+- **Match-Secrets** (`fastlane/Matchfile`: `git_url("https://github.com/#{GITHUB_REPOSITORY_OWNER}/Match-Secrets.git")`,
+  `storage_mode("git")`, `type("appstore")`): a private repository under the fork's owner. `build_loop.yml`, step
+  "Validate Match-Secrets", creates it if missing (`gh repo create … --private`) and refuses a public one.
+- **match** (`fastlane/Fastfile`): lane `build_loop` calls `app_store_connect_api_key(key_id: FASTLANE_KEY_ID,
+  issuer_id: FASTLANE_ISSUER_ID, key_content: FASTLANE_KEY)`, then `match(type: "appstore", git_basic_authorization:
+  Base64.strict_encode64("#{GITHUB_REPOSITORY_OWNER}:#{GH_PAT}"), app_identifier: [...])` with six IDs:
+  `com.#{TEAMID}.loopkit.Loop` and `.statuswidget`, `.LoopWatch.watchkitextension`, `.LoopWatch`,
+  `.Loop-Intent-Extension`, `.LoopWidgetExtension` below it. Lane `certs` makes them (`MATCH_READONLY` false), lane
+  `identifiers` registers the IDs and capabilities, lane `validate_secrets` runs match with `MATCH_READONLY` true;
+  `nuke_certs` and `check_and_renew_certificates` revoke and renew. `build_loop` then signs with "iPhone
+  Distribution" (`update_code_signing_settings`) and `gym(export_method: "app-store")`.
+- **fastlane version**: `Gemfile` `gem "fastlane", "2.240.1"`, the same in `Gemfile.lock`.
+- **Identifiers and App Group**: section 2. `testflight.md`, "Create App Group": `group.com.TEAMID.loopkit.LoopGroup`.
+  "Add Time Sensitive Capability" there is a manual step (the `identifiers` lane cannot add it); Loop's entitlements ask
+  for it.
+- **Links** seen in those files: LoopDocs `https://loopkit.github.io/loopdocs/browser/secrets/` (with the anchor
+  `#create-a-free-github-organization`, `testflight.md`), `https://loopkit.github.io/loopdocs/browser/bb-errors/`
+  (`build_loop.yml`, `testflight.md`), App Store Connect `https://appstoreconnect.apple.com/access/integrations/api`.
+
+### Design
+
+```
+2 · Build Loop, build_target device + device_build_ack, signing_secrets loop-browser-build (the default)
+  preflight: match-signing.sh check     the six secrets set, TEAMID and FASTLANE_KEY well-formed, masked; seconds
+  build: Install fastlane (pinned)      gem install fastlane --version 2.240.1 into $RUNNER_TEMP/gems (no sudo)
+         match-signing.sh fetch         gh: Match-Secrets must be private (GH_PAT as GH_TOKEN in the environment)
+                                        fastlane loop_linux_signing (.github/match/Fastfile): match type appstore,
+                                          readonly, the six IDs, api_key, output_path
+                                        <id>.cer + <id>.p12 (the key) -> cert.p12 under a new random password
+                                        (cert.password, openssl rand); *.mobileprovision -> profiles/
+         build-in-docker.sh             as for any device build: sign-loop.sh, all checks (sections 3, 5)
+         Remove the signing files       always(): $RUNNER_TEMP/signing and $RUNNER_TEMP/match
+         Signed build summary           signing-summary.md to the log and the run summary; Loop.ipa deleted unless
+                                        the repository is private and keep_ipa is ticked; nothing uploaded to Apple
+```
+
+- **Same secrets, same names**, as repository or organization secrets of this repository. Missing ones are named, each
+  with what it is and where it comes from (the LoopDocs page above and `testflight.md`), in the first job, before the
+  image and the build. `MAIN_APP_BUNDLE_IDENTIFIER` (a repository variable) must be unset or `com.TEAMID.loopkit`,
+  since Match-Secrets has profiles only for the browser build's IDs.
+- **Read-only.** `readonly: true`: match never creates, renews or revokes anything; when the certificate is expired or
+  a profile is missing, the error says to run LoopWorkspace's "2. Add Identifiers" / "3. Create Certificates".
+- **No secret on a command line.** LoopWorkspace hands `GH_PAT` to match as `git_basic_authorization`, which match's git
+  storage passes to `git`; here the same header (`AUTHORIZATION: basic base64(owner:GH_PAT)`) reaches git as
+  configuration in the environment (`GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_0=http.https://github.com/.extraheader`,
+  `GIT_CONFIG_VALUE_0`), and `git_basic_authorization` is not used. The API key goes in by `key_content` from the
+  environment, as LoopWorkspace does; `MATCH_PASSWORD` is read by match from the environment. openssl gets the new
+  password as `file:`. Each secret, each line of the key, the header and the new password are masked
+  (`::add-mask::`) before anything else runs. fastlane's `HOME` and `TMPDIR` are in `$RUNNER_TEMP/match`, deleted at
+  the end of the step, also on failure.
+- **Bundle IDs.** `build-loop.sh` writes `MAIN_APP_BUNDLE_IDENTIFIER = com.TEAMID.loopkit` into the checkout's
+  `LoopConfigOverride.xcconfig` (a marked block, rewritten each run), as LoopWorkspace intends that file to be used;
+  Loop's project then makes it `com.TEAMID.loopkit.Loop` (section 2). It used to be a command-line setting, which would
+  have given `com.TEAMID.loopkit` and the App Group `group.com.TEAMID.loopkitGroup`, neither of which the browser build
+  registers.
+- **Distribution signing.** App Store profiles list no devices and carry `get-task-allow` false and
+  `beta-reports-active`; `loop-signing.py` accepts them with an Apple Distribution certificate and keeps every check
+  (team, bundle id, certificate in the profile, expiry, entitlements; `aps-environment` from the profile: production).
+  Such an `.ipa` installs only through TestFlight; phase 1 uploads nothing.
+- **No `.ipa` by default.** After the checks the summary shows what was signed; `Loop.ipa` is then deleted, unless the
+  repository is private and `keep_ipa` is ticked. The artifact is named `…-device-logs-…` (`…-device-ipa-…` when kept).
+  The upload step runs only if the step that decides this succeeded.
+
+### Tested, and not
+
+`tests/match-flow.sh` (64 checks, Linux or a Mac; fake secrets; stand-ins for `fastlane`, `gh`, `openssl`): every
+missing secret named with the LoopDocs link, malformed `TEAMID` and `FASTLANE_KEY`, `MAIN_APP_BUNDLE_IDENTIFIER`;
+the `SIGNING_DIR` layout and permissions (0700, 0600), `cert.p12` holding match's certificate and key under the new
+password; fastlane's environment (the git header, the six IDs, read-only Fastfile, no `GH_PAT`); a public or unreadable
+Match-Secrets; a failing match, a key that does not fit, and the key as PKCS#12; deletion of the work folder and of a
+half-made `SIGNING_DIR`, and the workflow's clean-up step; App Store profiles with a distribution certificate through
+`loop-signing.py` (the `.Loop` IDs and App Group, App Store entitlements, the summary, and refusals: expired, other
+team, no Time Sensitive capability, certificate and profile kinds that do not fit, an app built without `.Loop`); the
+workflow's `Loop.ipa` step and artifact names; the step conditions and the fastlane pin; and that no secret appears in
+any output (except `::add-mask::` lines) or argument list. `tests/safeguards-flow.sh` and `tests/signing-flow.sh`
+check the `LoopConfigOverride.xcconfig` block.
+
+**Not tested** (no GitHub run, no fastlane, never with real credentials): fastlane 2.240.1 installing on GitHub's
+Ubuntu runner; match on Linux (that it skips the macOS keychain, that `output_path` holds `<id>.cer`, `<id>.p12` and
+the profiles as assumed, and the form of `<id>.p12`, read here as PEM, DER or PKCS#12 without a password); git
+honouring the header from the environment against GitHub; the API key and Apple's side; Apple-issued App Store
+profiles through `sign-loop.sh`; that x86Sim's xcodebuild reads `LoopConfigOverride.xcconfig` and yields the `.Loop`
+IDs; the whole signed build on GitHub.

@@ -2,7 +2,11 @@ name: 2 · Build Loop
 
 # Builds the Loop iOS app on a GitHub-hosted Linux runner with build-in-docker.sh: a simulator build
 # (Loop.app.tar.gz) by default; a signed Loop.ipa for real iPhones only as an explicit opt-in (build_target device and
-# device_build_ack, with the secrets SIGNING_P12_BASE64, SIGNING_P12_PASSWORD, SIGNING_PROFILES_TAR_BASE64, TEAM_ID).
+# device_build_ack). A signed build takes its certificate and profiles either from your Loop browser-build secrets
+# (signing_secrets loop-browser-build, the default: TEAMID, FASTLANE_KEY_ID, FASTLANE_ISSUER_ID, FASTLANE_KEY, GH_PAT,
+# MATCH_PASSWORD, read with fastlane match, read-only, from your private Match-Secrets repository), or from the secrets
+# SIGNING_P12_BASE64, SIGNING_P12_PASSWORD, SIGNING_PROFILES_TAR_BASE64, TEAM_ID (signing-files). Nothing is uploaded to
+# Apple; the signed Loop.ipa is checked and then deleted, unless the repository is private and keep_ipa is ticked.
 # Read docs/GITHUB-ACTIONS.md first: Apple's terms, where Xcode comes from, device builds.
 #
 # Three jobs, one after the other:
@@ -16,7 +20,8 @@ name: 2 · Build Loop
 # Xcode comes from the cache "1 · Get Xcode (one time)" fills, in this order: Xcode.app from GitHub's macOS runner (key
 # xcode-app-<xcode_version>-<build>, checked against its SHA-256 and unpacked here), Xcode.xip from Apple with an Apple
 # ID (key xcode-xip-<xcode_version>), or the XCODE_XIP_URL secret. This workflow never uses Apple ID secrets and never
-# signs in to Apple.
+# signs in to Apple; only a signed build with the browser-build secrets contacts Apple, read-only, through fastlane match
+# and the App Store Connect API key.
 #
 # Never add a pull_request trigger: workflows started by pull requests (also from forks, in a public repository) can
 # read this repository's caches, the cached Xcode.xip included, and the signing secrets must not reach them either.
@@ -45,6 +50,15 @@ on:
         description: "Device builds only: I have read the warning in docs/GITHUB-ACTIONS.md (toolchain not validated by Apple or LoopKit, for an insulin dosing app; not medical advice)"
         type: boolean
         default: false
+      signing_secrets:
+        description: "Device builds only: loop-browser-build (default: your LoopWorkspace browser-build secrets, read-only with fastlane match) or signing-files (SIGNING_P12_BASE64 etc.); docs/GITHUB-ACTIONS.md"
+        type: choice
+        options: [loop-browser-build, signing-files]
+        default: loop-browser-build
+      keep_ipa:
+        description: "Device builds in a PRIVATE repository only: keep the signed Loop.ipa in the artifact (default: deleted after the checks; never kept in a public repository)"
+        type: boolean
+        default: false
       loop_tests:
         description: "Loop's unit tests: off (default), run (in a simulated iPhone; not yet verified with x86Sim, needs about 35 GB more disk), or skip (device builds: said so in the summary)"
         type: choice
@@ -71,6 +85,7 @@ env:
   LOOP_WORKSPACE: ${{ inputs.loop_workspace || vars.LOOP_WORKSPACE || 'https://github.com/LoopKit/LoopWorkspace.git' }}
   XCODE_VERSION: ${{ inputs.xcode_version || '27.0' }}
   BUILD_TARGET: ${{ inputs.build_target || 'simulator' }}
+  SIGNING_SECRETS: ${{ inputs.signing_secrets || 'loop-browser-build' }}
 
 jobs:
   preflight:
@@ -143,8 +158,22 @@ jobs:
           fi
           echo "::warning::DEVICE BUILD of Loop, an automated insulin dosing app, with a toolchain neither Apple nor LoopKit has validated (swift.org's Swift compiler with x86Sim's changes, Linux stand-ins for Xcode's tools). Test it thoroughly before you rely on it. This is not medical advice; talk to your care team."
           if [ "$PRIVATE_REPO" != true ]; then
-            echo "::warning::This repository is public: its artifacts, including the signed Loop.ipa, can be downloaded by anyone. Use a private repository for device builds (docs/GITHUB-ACTIONS.md)."
+            echo "::warning::This repository is public: anyone can download its artifacts. The signed Loop.ipa is therefore deleted after the checks, never uploaded. Use a private repository for device builds (docs/GITHUB-ACTIONS.md)."
           fi
+
+      # Fails within seconds, before the image and the build, when a browser-build secret is missing (named, never shown)
+      - name: Loop browser-build secrets present?
+        if: env.BUILD_TARGET == 'device' && inputs.device_build_ack && env.SIGNING_SECRETS == 'loop-browser-build'
+        timeout-minutes: 2
+        env:
+          TEAMID: ${{ secrets.TEAMID }}
+          FASTLANE_KEY_ID: ${{ secrets.FASTLANE_KEY_ID }}
+          FASTLANE_ISSUER_ID: ${{ secrets.FASTLANE_ISSUER_ID }}
+          FASTLANE_KEY: ${{ secrets.FASTLANE_KEY }}
+          GH_PAT: ${{ secrets.GH_PAT }}
+          MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
+          MAIN_APP_BUNDLE_IDENTIFIER: ${{ vars.MAIN_APP_BUNDLE_IDENTIFIER }}
+        run: .github/scripts/match-signing.sh check
 
   image:
     name: Docker image (built only when it changed)
@@ -189,13 +218,19 @@ jobs:
         timeout-minutes: 1
         env:
           PRIVATE_REPO: ${{ github.event.repository.private }}
+          KEEP_IPA: ${{ inputs.keep_ipa }}
           RUN: ${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           echo "START=$(date +%s)" >> "$GITHUB_ENV"
-          # The artifact's name says what it is; a device build's in a public repository says that anyone can get it
+          # The artifact's name says what it is. A device build's holds Loop.ipa only in a private repository with
+          # keep_ipa ticked; otherwise only the logs (and in a public repository its name says that anyone can get it).
           if [ "$BUILD_TARGET" = device ]; then
-            name="loop-linux-build-device-ipa-$RUN"
-            [ "$PRIVATE_REPO" = true ] || name="$name-PUBLIC-anyone-can-download"
+            if [ "$PRIVATE_REPO" = true ] && [ "$KEEP_IPA" = true ]; then
+              name="loop-linux-build-device-ipa-$RUN"
+            else
+              name="loop-linux-build-device-logs-$RUN"
+              [ "$PRIVATE_REPO" = true ] || name="$name-PUBLIC-anyone-can-download"
+            fi
           else
             name="loop-linux-build-simulator-$RUN"
           fi
@@ -206,6 +241,47 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4, pinned 2026-12-17
         with:
           persist-credentials: false
+
+      # Device builds with your Loop browser-build secrets: fastlane, at the version LoopWorkspace's Gemfile.lock pins,
+      # into this job's temporary folder (no sudo; deleted with the runner). Its dependencies are resolved by gem at
+      # install time. Early in the job, so that a signing problem stops the run before Xcode and the build.
+      - name: Install fastlane (pinned)
+        if: env.BUILD_TARGET == 'device' && inputs.device_build_ack && env.SIGNING_SECRETS == 'loop-browser-build'
+        timeout-minutes: 15
+        env:
+          FASTLANE_VERSION: '2.240.1'
+          GEM_HOME: ${{ runner.temp }}/gems
+          GEM_PATH: ${{ runner.temp }}/gems
+        run: |
+          set -euo pipefail
+          ruby --version
+          for i in 1 2 3; do
+            gem install fastlane --version "$FASTLANE_VERSION" --no-document --install-dir "$GEM_HOME" && break
+            [ "$i" = 3 ] && { echo "::error::Could not install fastlane $FASTLANE_VERSION (3 tries)."; exit 1; }
+            sleep $((i * 20))
+          done
+          "$GEM_HOME/bin/fastlane" --version | grep -F "fastlane $FASTLANE_VERSION"
+
+      # The certificate and profiles of your browser build, from your private Match-Secrets repository, with fastlane
+      # match, read-only (match-signing.sh: nothing is created, renewed or revoked). Into a 0700 folder of this job
+      # (files 0600) as cert.p12 with a new random password in cert.password, and profiles/; secrets masked, never
+      # arguments or log lines. The step "Remove the signing files" deletes the folder, also after a failure.
+      - name: Fetch the signing files with fastlane match (read-only)
+        if: env.BUILD_TARGET == 'device' && inputs.device_build_ack && env.SIGNING_SECRETS == 'loop-browser-build'
+        timeout-minutes: 15
+        env:
+          TEAMID: ${{ secrets.TEAMID }}
+          FASTLANE_KEY_ID: ${{ secrets.FASTLANE_KEY_ID }}
+          FASTLANE_ISSUER_ID: ${{ secrets.FASTLANE_ISSUER_ID }}
+          FASTLANE_KEY: ${{ secrets.FASTLANE_KEY }}
+          GH_PAT: ${{ secrets.GH_PAT }}
+          MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
+          MAIN_APP_BUNDLE_IDENTIFIER: ${{ vars.MAIN_APP_BUNDLE_IDENTIFIER }}
+          MATCH_SECRETS_REPO: ${{ vars.MATCH_SECRETS_REPO }}
+          GEM_HOME: ${{ runner.temp }}/gems
+          GEM_PATH: ${{ runner.temp }}/gems
+          FASTLANE: ${{ runner.temp }}/gems/bin/fastlane
+        run: .github/scripts/match-signing.sh fetch
 
       # Before Xcode is restored: unpacked, Xcode.app needs about 10 GB more than the runner has free at the start.
       - name: Free disk space
@@ -323,10 +399,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: .github/scripts/loop-image.sh pull "$LOOP_IMAGE"
 
-      # Device builds only. The secrets are decoded into a 0700 folder of this job (files 0600), which build-in-docker.sh
-      # mounts read-only into the container; nothing in it is printed or uploaded, and the step after the build deletes it.
+      # Device builds with signing_secrets signing-files. The secrets are decoded into a 0700 folder of this job (files
+      # 0600), which build-in-docker.sh mounts read-only into the container; nothing in it is printed or uploaded, and
+      # the step after the build deletes it.
       - name: Decode the signing secrets
-        if: env.BUILD_TARGET == 'device'
+        if: env.BUILD_TARGET == 'device' && inputs.device_build_ack && env.SIGNING_SECRETS == 'signing-files'
         timeout-minutes: 5
         env:
           SIGNING_P12_BASE64: ${{ secrets.SIGNING_P12_BASE64 }}
@@ -367,14 +444,71 @@ jobs:
         env:
           BUILD_ONLY: '1'
           DEVICE_BUILD_ACK: ${{ env.BUILD_TARGET == 'device' && inputs.device_build_ack && '1' || '' }}
-          TEAM_ID: ${{ env.BUILD_TARGET == 'device' && secrets.TEAM_ID || '' }}
+          # The browser build's secret is TEAMID; signing-files' is TEAM_ID
+          TEAM_ID: ${{ env.BUILD_TARGET == 'device' && (env.SIGNING_SECRETS == 'signing-files' && secrets.TEAM_ID || secrets.TEAMID) || '' }}
+          # Empty: com.<team ID>.loopkit, as the browser build (Loop adds .Loop: com.<team ID>.loopkit.Loop)
           MAIN_APP_BUNDLE_IDENTIFIER: ${{ env.BUILD_TARGET == 'device' && vars.MAIN_APP_BUNDLE_IDENTIFIER || '' }}
         run: ./build-in-docker.sh
 
+      # Also after a failure or a cancelled run: the signing files (and match's work folder) are deleted, and checked gone
       - name: Remove the signing files
         if: always() && env.BUILD_TARGET == 'device'
         timeout-minutes: 2
-        run: rm -rf "$RUNNER_TEMP/signing"
+        run: |
+          rm -rf "$RUNNER_TEMP/signing" "$RUNNER_TEMP/match"
+          if [ -e "$RUNNER_TEMP/signing" ] || [ -e "$RUNNER_TEMP/match" ]; then
+            echo "::error::The signing files could not be deleted."
+            exit 1
+          fi
+          echo "Signing files deleted."
+
+      # Device builds: what was signed and checked, in the log and the summary; then Loop.ipa is deleted, unless this
+      # repository is private and keep_ipa is ticked. Nothing is uploaded to TestFlight or App Store Connect (yet).
+      # The upload step below runs only after this one has succeeded (or was skipped, for a simulator build).
+      - name: Signed build summary (Loop.ipa kept or deleted)
+        id: ipa
+        if: always() && env.BUILD_TARGET == 'device'
+        timeout-minutes: 2
+        env:
+          OUTCOME: ${{ steps.build.outcome }}
+          PRIVATE_REPO: ${{ github.event.repository.private }}
+          KEEP_IPA: ${{ inputs.keep_ipa }}
+        run: |
+          set -uo pipefail
+          keep=0
+          if [ "$PRIVATE_REPO" != true ]; then
+            why="this repository is public, so anyone could download it from the artifact"
+          elif [ "$KEEP_IPA" != true ]; then
+            why="the input keep_ipa was not ticked (it keeps Loop.ipa in a private repository's artifact)"
+          else
+            keep=1
+          fi
+          [ "$keep" = 1 ] || rm -f out/Loop.ipa
+          {
+            echo "## Signed build"
+            echo
+            if [ "$OUTCOME" = success ] && [ -f out/signing-summary.md ]; then
+              echo "Signed, and every signature checked afterwards:"
+              echo
+              cat out/signing-summary.md
+            else
+              echo "No signed Loop.ipa: the build or the signing checks did not finish (build: ${OUTCOME:-not run}). See build.log and container.log in the artifact."
+            fi
+            echo
+            if [ "$keep" = 1 ]; then
+              echo "**Loop.ipa is kept** in this run's artifact (private repository, keep_ipa ticked)."
+            else
+              echo "**Loop.ipa was deleted** after the checks, and is not in the artifact: $why."
+            fi
+            echo "Nothing was uploaded to TestFlight or App Store Connect: this project does not upload builds (yet)."
+          } > ipa-summary.md
+          cat ipa-summary.md
+          cat ipa-summary.md >> "$GITHUB_STEP_SUMMARY"
+          rm -f ipa-summary.md
+          if [ "$keep" != 1 ] && [ -e out/Loop.ipa ]; then
+            echo "::error::out/Loop.ipa could not be deleted; the artifact is not uploaded."
+            exit 1
+          fi
 
       - name: Summary
         if: always()
@@ -417,7 +551,7 @@ jobs:
               echo "> Device build: a signed Loop.ipa for real iPhones. Loop is an automated insulin dosing app; a wrong build can dose wrongly."
               if [ "$PRIVATE_REPO" != true ]; then
                 echo ">"
-                echo "> **This repository is public: anyone can download this run's artifacts, including the signed Loop.ipa.** Use a private repository for device builds (docs/GITHUB-ACTIONS.md)."
+                echo "> **This repository is public: anyone can download this run's artifacts.** That is why the signed Loop.ipa is never kept here. Use a private repository for device builds (docs/GITHUB-ACTIONS.md)."
               fi
             fi
           } >> "$GITHUB_STEP_SUMMARY"
@@ -425,9 +559,10 @@ jobs:
 
       # Uploaded also when the build failed or timed out: the logs. Artifacts can be downloaded by everyone with read
       # access to the repository; in a public repository that is anyone (the name says so for a device build). The
-      # signing files are not in out/ and are never uploaded.
+      # signing files are not in out/ and are never uploaded; a device build's Loop.ipa only as the step "Signed build
+      # summary" decided, and not at all if that step failed.
       - name: Upload the results and logs
-        if: always()
+        if: always() && steps.ipa.outcome != 'failure' && steps.ipa.outcome != 'cancelled'
         timeout-minutes: 20
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4, pinned 2026-12-17
         with:
@@ -435,6 +570,7 @@ jobs:
           path: |
             out/Loop.app.tar.gz
             out/Loop.ipa
+            out/signing-summary.md
             out/SAFETY-NOTICE.txt
             out/build.log
             out/container.log

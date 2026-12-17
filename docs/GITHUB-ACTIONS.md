@@ -9,7 +9,9 @@ Two workflows, in the **Actions** tab of your copy of this repository:
 
 Build Loop runs `build-in-docker.sh`, the same script you would run on your own Linux computer. Instead of the cache,
 Xcode.xip can also come from your own private download URL ([Or: your own URL](#or-your-own-url)). Build Loop itself
-never uses Apple ID secrets and never signs in to Apple.
+never uses Apple ID secrets and never signs in to Apple. Only a signed build with your Loop browser-build secrets
+contacts Apple: fastlane match checks your certificate and profiles there, read-only, with your App Store Connect API
+key.
 
 > **License caveat. Read this first.** Apple's Xcode and iOS SDK license (the
 > [Xcode and Apple SDKs Agreement](https://www.apple.com/legal/sla/docs/xcode.pdf)) allows their use on Apple-branded
@@ -138,24 +140,29 @@ Three jobs, one after the other:
 
 1. **Check Xcode and the inputs** (seconds): is `xcode-app-<xcode_version>-<build>` or `xcode-xip-<xcode_version>`
    in the cache? If neither, and there is no `XCODE_XIP_URL` secret, it stops right here with an error that says to
-   run 1 · Get Xcode again. For a device build: the opt-in.
+   run 1 · Get Xcode again. For a device build: the opt-in, and with the browser-build secrets that all six are set.
 2. **Docker image** (seconds, or about 13 minutes when it changed): see [The Docker image](#the-docker-image).
 3. **Build Loop**:
-   1. Frees disk space (removes Android SDK, .NET, GHC, CodeQL and unused Docker images) to get from about 14 GB to
+   1. For a device build with the browser-build secrets: installs fastlane and fetches the signing files with fastlane
+      match, read-only ([below](#using-your-existing-loop-browser-build-secrets)).
+   2. Frees disk space (removes Android SDK, .NET, GHC, CodeQL and unused Docker images) to get from about 14 GB to
       about 50 GB free, and prints `df` before and after.
-   2. Restores Xcode from the cache (exact keys; no other version or build is used), in this order:
+   3. Restores Xcode from the cache (exact keys; no other version or build is used), in this order:
       - Xcode.app from GitHub's macOS runner: checks the archive's SHA-256, unpacks it and deletes the archive.
       - Xcode.xip from Apple: checks its SHA-256 against the one 1 · Get Xcode recorded right after x86Sim checked
         Apple's signature (an entry made before this check existed has none and is used as it is).
       - Without a cache entry it downloads Xcode.xip from `XCODE_XIP_URL`.
-   3. Pulls the Docker image and runs `build-in-docker.sh` with it (`LOOP_IMAGE`), `BUILD_ONLY=1`, your `branch` and
+   4. Pulls the Docker image and runs `build-in-docker.sh` with it (`LOOP_IMAGE`), `BUILD_ONLY=1`, your `branch` and
       `loop_workspace`.
-   4. Writes a **summary** on the run's page: what was built (LoopWorkspace, branch, commit), Xcode version, Docker
+   5. For a device build: deletes the signing files (also after a failure), shows what was signed, and deletes
+      `Loop.ipa` unless the repository is private and `keep_ipa` is ticked ([Signed builds](#signed-builds-for-a-real-iphone)).
+   6. Writes a **summary** on the run's page: what was built (LoopWorkspace, branch, commit), Xcode version, Docker
       image, artifact name, duration, whether Loop's tests ran, the result, and the safety note.
-   5. Uploads the results as an artifact, also when the build failed or timed out, so you can read the logs:
-      `Loop.app.tar.gz` (or `Loop.ipa`), `SAFETY-NOTICE.txt`, `build.log`, `container.log`, `revision.txt`, and with
-      tests `loop-tests.txt` and `test.log`. Kept for 14 days. The artifact is called
-      `loop-linux-build-simulator-<run>-<attempt>`.
+   7. Uploads the results as an artifact, also when the build failed or timed out, so you can read the logs:
+      `Loop.app.tar.gz` (a device build: `signing-summary.md`, and `Loop.ipa` only if kept), `SAFETY-NOTICE.txt`,
+      `build.log`, `container.log`, `revision.txt`, and with tests `loop-tests.txt` and `test.log`. Kept for 14 days.
+      The artifact is called `loop-linux-build-simulator-<run>-<attempt>` (device builds: `…-device-logs-…`, or
+      `…-device-ipa-…` when the `.ipa` is kept).
 
 **Robustness.** Every step has its own time limit (the build 4 hours, the job 5 hours); downloads, image pulls and
 pushes are retried; one Build Loop run at a time per branch (later runs wait, none is cancelled). The app also records
@@ -218,6 +225,9 @@ A value typed when starting a run wins over the variable.
 - `xcode_version`: the Xcode version in the cache (default `27.0`)
 - `build_target`: `simulator` (default) or `device`, and `device_build_ack` for a device build (see
   [Signed builds for a real iPhone](#signed-builds-for-a-real-iphone))
+- `signing_secrets` (device builds): `loop-browser-build` (default, your LoopWorkspace browser-build secrets) or
+  `signing-files`
+- `keep_ipa` (device builds, private repositories only): keep the signed `Loop.ipa` in the artifact
 - `loop_tests`: `off` (default), `run` or `skip`: Loop's unit tests
   ([Loop's unit tests](HOW-IT-WORKS.md#loops-unit-tests-optional)). `run` is not verified yet and adds the iOS runtime
   (about 35 GB on disk), which may not fit on a standard runner.
@@ -249,11 +259,86 @@ you need, which profiles, what is checked).
 > in the log and in the summary.
 
 > **Use a private repository for device builds.** Anyone with read access to a repository can download its workflow
-> artifacts. In a public repository that is everyone, so your signed `Loop.ipa` (with your team ID and profiles
-> embedded) would be public. In a public repository the run warns at the start, the summary says so in bold, and the
-> artifact's name ends in `-PUBLIC-anyone-can-download`. Anyone who can edit workflows can also read the secrets.
+> artifacts. In a public repository that is everyone. That is why the signed `Loop.ipa` is **never** kept in a public
+> repository's artifact: the run checks it, shows what was signed, and deletes it. In a public repository the run also
+> warns at the start, the summary says so in bold, and the artifact's name ends in `-PUBLIC-anyone-can-download`.
+> Anyone who can edit workflows can also read the secrets.
 
-**Secrets** (**Settings > Secrets and variables > Actions > New repository secret**):
+The signing files come from one of two places (input `signing_secrets`):
+
+- `loop-browser-build` (the default): **your Loop browser-build secrets**, the six you already use for LoopKit's
+  browser build. [Below](#using-your-existing-loop-browser-build-secrets).
+- `signing-files`: a certificate and profiles you made yourself, as secrets. [Further below](#or-your-own-certificate-and-profiles-as-secrets).
+
+**No upload, and no `.ipa` by default.** After signing and checking, the run's summary (and the log) shows what was
+signed: the certificate's name and end date (never its key or password), each bundle ID with its profile, the profile's
+kind and expiry, and the entitlements checked. Then `Loop.ipa` is **deleted**, and the summary says why. It stays in
+the artifact only if the repository is **private** and you tick **`keep_ipa`**. Nothing is uploaded to TestFlight or
+App Store Connect: this project does not do that (yet). An `.ipa` signed with App Store profiles (as from your
+browser-build secrets) installs only through TestFlight.
+
+### Using your existing Loop browser-build secrets
+
+For anyone who already builds Loop with LoopKit's browser build (a LoopWorkspace fork on GitHub, and TestFlight). You
+already have an Apple Developer membership, the six secrets, the identifiers and App Group, and a Distribution
+certificate and App Store profiles in your private `Match-Secrets` repository. This workflow reuses them as they are.
+
+1. **Where.** Put your copy of this repository under the same GitHub account or organization as your LoopWorkspace
+   fork: that is where `Match-Secrets` is. (Elsewhere: set the repository variable `MATCH_SECRETS_REPO` to
+   `owner/Match-Secrets`.) Make the repository **private**.
+2. **The six secrets.** Under **Settings > Secrets and variables > Actions > New repository secret**, add the same six
+   secrets as in your LoopWorkspace fork, with the same names and values:
+
+   | Secret | What it is |
+   |---|---|
+   | `TEAMID` | your Apple Developer team ID (10 characters) |
+   | `FASTLANE_KEY_ID` | the Key ID of your App Store Connect API key |
+   | `FASTLANE_ISSUER_ID` | the Issuer ID shown with your API keys |
+   | `FASTLANE_KEY` | the whole text of the key's `.p8` file, `-----BEGIN PRIVATE KEY-----` and `-----END PRIVATE KEY-----` lines included |
+   | `GH_PAT` | your GitHub personal access token (it reads `Match-Secrets`) |
+   | `MATCH_PASSWORD` | the password `Match-Secrets` is encrypted with |
+
+   If you keep them as **organization** secrets, give this repository access to them instead. GitHub never shows a
+   secret's value again, so use the copies you saved when you set up the browser build. LoopDocs explains each one
+   (browser build, secrets: <https://loopkit.github.io/loopdocs/browser/secrets/>), as does LoopWorkspace's
+   `fastlane/testflight.md` ("Save 6 Secrets").
+3. **Leave `MAIN_APP_BUNDLE_IDENTIFIER` unset.** The app then gets the browser build's bundle IDs,
+   `com.<TEAMID>.loopkit.Loop` and those below it, and its App Group, `group.com.<TEAMID>.loopkit.LoopGroup`: the ones
+   your profiles are for.
+4. **Run it:** **Actions** > **2 · Build Loop** > **Run workflow**: `build_target` = `device`, tick
+   `device_build_ack`, `signing_secrets` = `loop-browser-build` (the default). Tick `keep_ipa` only if you want the
+   `.ipa` in a private repository's artifact.
+5. **Read the summary** of the run: what was signed, and that `Loop.ipa` was deleted (or kept).
+
+If a secret is missing, the run stops within seconds, in its first job, and names it. If the certificate has expired
+or a profile is missing, run LoopWorkspace's **3. Create Certificates** (after **2. Add Identifiers**) in your fork as
+usual, then run this again.
+
+**Making the secrets for the first time** is LoopWorkspace's setup: LoopDocs and LoopWorkspace's
+`fastlane/testflight.md`. Creating an **App Store Connect API key** needs the **Account Holder or Admin** role in
+your Apple Developer team. The time-sensitive notifications capability of the Loop identifier is a manual step there;
+without it the check before signing names that entitlement.
+
+**What the workflow does with them.**
+
+1. In the first job: checks that the six are set and well-formed, and masks them in the log. Nothing else.
+2. In the build job, before Xcode and the build: installs fastlane **2.240.1** (the version LoopWorkspace pins) on the
+   Linux runner, checks with `GH_PAT` that `Match-Secrets` is private (as LoopWorkspace requires), and runs fastlane
+   **match read-only**, type `appstore`, for the six bundle IDs of LoopWorkspace's `Fastfile`. Read-only: match creates,
+   renews and revokes nothing, in `Match-Secrets` or at Apple.
+3. Packs the certificate and its key as `cert.p12` with a **new random password** in `cert.password`, and the profiles
+   into `profiles/`, in a 0700 folder under the runner's temporary folder (files 0600). That folder is `SIGNING_DIR`
+   for the build, mounted read-only into the container.
+4. The secrets are masked first, and never command-line arguments or log lines: fastlane, git and gh get them in their
+   environment (git's authorization as git configuration in the environment, not on its command line, as
+   LoopWorkspace's would), openssl reads the new password from its file. match's working folder (its copy of
+   `Match-Secrets`) is deleted when the step ends, also after a failure.
+5. A step that runs even after a failure deletes the signing folder. It is never part of the artifact.
+
+### Or: your own certificate and profiles, as secrets
+
+With `signing_secrets` = `signing-files`, and these secrets (**Settings > Secrets and variables > Actions > New
+repository secret**):
 
 | Secret | Value |
 |---|---|
@@ -262,7 +347,7 @@ you need, which profiles, what is checked).
 | `SIGNING_PROFILES_TAR_BASE64` | a tar of the `.mobileprovision` files (any folders inside; xz-compressed recommended), base64-encoded |
 | `TEAM_ID` | your Apple team ID (10 characters) |
 
-Optional repository variable: `MAIN_APP_BUNDLE_IDENTIFIER` (default `com.<TEAM_ID>.loopkit`).
+Optional repository variable: `MAIN_APP_BUNDLE_IDENTIFIER` (default `com.<TEAM_ID>.loopkit`; Loop adds `.Loop`).
 
 With the [GitHub CLI](https://cli.github.com), from the folder described in [Signed builds](SIGNING.md) (nothing is pasted, nothing goes
 into the shell's history):
@@ -278,19 +363,22 @@ gh secret set TEAM_ID --repo you/loop-linux-build --body ABCDE12345
 A secret can hold at most 48 KB. Six profiles usually fit when compressed with xz (`-J`), since they share Apple's
 certificate chain; check with `tar -cJf - profiles | base64 | wc -c`.
 
-**Start it:** **Actions** > **2 · Build Loop** > **Run workflow**, `build_target` = `device`, tick `device_build_ack`.
-`loop_tests` = `run` makes passing tests a condition for the device build (the gate; not verified yet), `skip` says in
-the summary that they were skipped; the default, `off`, says that they did not run.
+**Start it:** **Actions** > **2 · Build Loop** > **Run workflow**, `build_target` = `device`, tick `device_build_ack`,
+`signing_secrets` = `signing-files`. `loop_tests` = `run` makes passing tests a condition for the device build (the
+gate; not verified yet), `skip` says in the summary that they were skipped; the default, `off`, says that they did not
+run. The same applies to the browser-build secrets.
 
 **What the workflow does with the secrets.** Only in the build job, after Xcode is in place, it decodes them into a
 0700 folder under the runner's temporary folder (files 0600, only the `.mobileprovision` files kept from the tar),
 masks the password in the log, and gives `build-in-docker.sh` that folder's path as `SIGNING_DIR`. The container
 mounts it read-only; the values are never command-line arguments, container variables or log lines. A step that runs
-even after a failure deletes the folder, and it is never part of the artifact. The artifact then contains `Loop.ipa`,
-`SAFETY-NOTICE.txt` (with the device warning) and the logs, kept for 14 days.
+even after a failure deletes the folder, and it is never part of the artifact. The artifact then contains
+`signing-summary.md`, `SAFETY-NOTICE.txt` (with the device warning) and the logs, kept for 14 days, and `Loop.ipa` only
+in a private repository with `keep_ipa`.
 
-**Not yet tested on GitHub's runners**: the device build, real signing, and installing the result on a phone (see
-[Signed builds for a real iPhone](SIGNING.md)).
+**Not yet tested on GitHub's runners**: the device build, real signing, fastlane match on the Linux runner against a
+real `Match-Secrets`, and installing the result on a phone (see [Signed builds for a real iPhone](SIGNING.md)). Run it
+first in a private repository, and read the log of the match step.
 
 ## Time and cost
 
@@ -333,4 +421,12 @@ GitHub Container Registry (tagged by the hash of what is in it).
   **Manage Actions access**; or delete that package and run again.
 - "No space left on device": the runner is too small; use a larger runner (or leave `loop_tests` off).
 - Download error with `XCODE_XIP_URL`: the URL has expired or is wrong; make a new one and update the secret.
+- Device build, "The secret … is not set": add that secret with the value from your LoopWorkspace browser build
+  ([the six secrets](#using-your-existing-loop-browser-build-secrets)).
+- Device build, "Could not read the repository …/Match-Secrets": `GH_PAT` lacks the `repo` scope, or `Match-Secrets` is
+  under another account (set the variable `MATCH_SECRETS_REPO`), or it does not exist yet (run LoopWorkspace's
+  workflows once).
+- Device build, "fastlane match could not fetch …": usually `MATCH_PASSWORD`, an expired certificate (run LoopWorkspace's
+  **3. Create Certificates**), or Apple's program license agreement waiting to be accepted. Nothing was changed: match
+  ran read-only. LoopDocs' list of browser-build errors: <https://loopkit.github.io/loopdocs/browser/bb-errors/>.
 - More hints: [TROUBLESHOOTING.md](TROUBLESHOOTING.md).

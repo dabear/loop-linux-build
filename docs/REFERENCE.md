@@ -109,6 +109,9 @@ steps 3, 5 and 6 are replaced by a Release build for real iPhones and `sign-loop
 | `tests/get-xcode-flow.sh` | Tests `get-xcode.sh` and the "no Xcode" stops with stand-ins (no Apple sign-in, no network) |
 | `tests/signing-flow.sh` | Tests device builds and signing with a throwaway certificate and stand-ins (on a Mac; no Apple credentials) |
 | `tests/safeguards-flow.sh` | Tests the safety note, build details, test step, signing-file check, `LOOP_IMAGE`, `get.sh` and the workflows' logic with stand-ins |
+| `tests/match-flow.sh` | Tests signed builds with the Loop browser-build secrets: fake secrets, stand-ins for `fastlane`, `gh` and `openssl` (no Apple, GitHub or fastlane) |
+| `.github/scripts/match-signing.sh` | GitHub Actions: checks the Loop browser-build secrets, fetches the certificate and profiles with fastlane match (read-only) into `SIGNING_DIR` |
+| `.github/match/Fastfile` | The one fastlane lane `match-signing.sh` runs: LoopWorkspace's `match` call, read-only |
 | `.github/workflows/` | **1 · Get Xcode (one time)** and **2 · Build Loop** ([docs/GITHUB-ACTIONS.md](GITHUB-ACTIONS.md)) |
 | `.github/scripts/loop-image.sh` | GitHub Actions: the Docker image in GitHub Container Registry, tagged by a hash of the Dockerfile and the scripts |
 | `.github/scripts/xcode-app.sh` | GitHub Actions: Xcode.app from GitHub's macOS runner: the table of pinned builds, the build and signature checks, packing it for the cache and unpacking it on Linux |

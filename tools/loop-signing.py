@@ -3,13 +3,19 @@
 
   loop-signing.py plan APP SIGNING_DIR LOOP_DIR OUT   match each bundle in APP to its profile, check every entitlement
                                                       it asks for against that profile, write OUT/plan.tsv, the
-                                                      entitlements to sign and OUT/cert.der. Signs nothing.
+                                                      entitlements to sign, OUT/cert.der and OUT/summary.md (what
+                                                      was checked: no key, no password). Signs nothing.
   loop-signing.py verify APP OUT                      read the signatures back from the signed APP and compare them
                                                       with OUT/plan.tsv: identifier, team, entitlements, certificate,
                                                       embedded profile; nested frameworks and dylibs signed
 
 Environment: TEAM_ID, MAIN_APP_BUNDLE_IDENTIFIER, LOOP_ENTITLEMENTS (the app's file in LOOP_DIR, default
-Loop/Loop.entitlements, as Loop.xcconfig). openssl reads the p12 password from SIGNING_DIR/cert.password itself
+Loop/Loop.entitlements, as Loop.xcconfig). The app's bundle id is MAIN_APP_BUNDLE_IDENTIFIER + ".Loop" when it is set
+in an xcconfig file, as in LoopKit's browser build (Loop's project adds "$(inherited).Loop"), or exactly
+MAIN_APP_BUNDLE_IDENTIFIER when it was given on the build's command line; both are accepted, and the app's id is the
+base of the others. Development and distribution (Ad Hoc, App Store) profiles and certificates are accepted alike; a
+certificate whose name says which kind it is must fit the profiles' kind.
+openssl reads the p12 password from SIGNING_DIR/cert.password itself
 (-passin file:); it is never an argument and nothing here prints it. Exit 1 with every problem found, each on a line
 starting "error:".
 """
@@ -102,24 +108,49 @@ class Profile:
         return f'"{self.name}" ({os.path.basename(self.path)})'
 
 
-def p12_certificate(signing_dir):
-    """The certificate in cert.p12 as DER, and its subject. openssl reads the password file itself."""
-    p12, pw = os.path.join(signing_dir, "cert.p12"), "file:" + os.path.join(signing_dir, "cert.password")
-    why = ""
-    for extra in ([], ["-legacy"]):   # OpenSSL 3 needs -legacy for a p12 with old algorithms (RC2, from older Macs)
-        r = subprocess.run(["openssl", "pkcs12", *extra, "-in", p12, "-passin", pw, "-nokeys", "-clcerts"],
-                           stdin=subprocess.DEVNULL, capture_output=True)
-        m = re.search(rb"-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----", r.stdout, re.S)
-        if r.returncode == 0 and m:
-            pem = m.group(0)
-            der = base64.b64decode(b"".join(m.group(1).split()))
-            s = subprocess.run(["openssl", "x509", "-noout", "-subject", "-enddate"], input=pem, capture_output=True)
-            info = s.stdout.decode(errors="replace").strip().replace("\n", ", ")
-            expired = subprocess.run(["openssl", "x509", "-noout", "-checkend", "0"], input=pem,
-                                     capture_output=True).returncode != 0
-            return der, info, expired
-        why = why or (r.stderr.decode(errors="replace").strip().splitlines() or ["no certificate in it"])[0]
-    raise ValueError(f"cannot open cert.p12 with the password in cert.password (openssl: {why})")
+class Certificate:
+    """The certificate in cert.p12 (never its key): DER, common name, end date, kind. openssl reads the password file
+    itself."""
+
+    def __init__(self, signing_dir):
+        p12, pw = os.path.join(signing_dir, "cert.p12"), "file:" + os.path.join(signing_dir, "cert.password")
+        why = ""
+        for extra in ([], ["-legacy"]):   # OpenSSL 3 needs -legacy for a p12 with old algorithms (RC2, older Macs)
+            r = subprocess.run(["openssl", "pkcs12", *extra, "-in", p12, "-passin", pw, "-nokeys", "-clcerts"],
+                               stdin=subprocess.DEVNULL, capture_output=True)
+            m = re.search(rb"-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----", r.stdout, re.S)
+            if r.returncode == 0 and m:
+                break
+            why = why or (r.stderr.decode(errors="replace").strip().splitlines() or ["no certificate in it"])[0]
+        else:
+            raise ValueError(f"cannot open cert.p12 with the password in cert.password (openssl: {why})")
+        pem = m.group(0)
+        self.der = base64.b64decode(b"".join(m.group(1).split()))
+
+        def x509(*args):
+            return subprocess.run(["openssl", "x509", "-noout", *args], input=pem, capture_output=True)
+        s = x509("-subject", "-enddate").stdout.decode(errors="replace")
+        self.info = s.strip().replace("\n", ", ")
+        cn = re.search(r"commonName\s*=\s*(.*)", x509("-subject", "-nameopt", "multiline,utf8,-esc_msb").stdout
+                       .decode(errors="replace"))
+        self.cn = cn.group(1).strip() if cn else "?"
+        end = re.search(r"notAfter=(.*)", s)
+        self.enddate = end.group(1).strip() if end else "?"
+        self.expired = x509("-checkend", "0").returncode != 0
+        # Apple's certificate names say their kind: "Apple Development: …" / "iPhone Developer: …" sign Development
+        # profiles, "Apple Distribution: …" / "iPhone Distribution: …" Ad Hoc, App Store and Enterprise ones
+        if re.match(r"(Apple Development|iPhone Developer)\b", self.cn):
+            self.kind = "development"
+        elif re.match(r"(Apple Distribution|iPhone Distribution)\b", self.cn):
+            self.kind = "distribution"
+        else:
+            self.kind = None
+
+    def fits(self, profile_kind):
+        """Whether this certificate's kind can sign with a profile of PROFILE_KIND (unknown kind: not checked)"""
+        if self.kind is None:
+            return True
+        return (profile_kind == "Development") == (self.kind == "development")
 
 
 # --- entitlements ----------------------------------------------------------------------------------------------------
@@ -162,6 +193,30 @@ def show(v):
     return str(v)
 
 
+def write_summary(path, cert, team, rows, kinds):
+    """What was checked, as Markdown for the run's summary: names, ids and dates only, no key and no password"""
+    def cell(v):
+        return str(v).replace("|", "\\|").replace("\n", " ")
+    lines = [
+        f"Certificate: `{cell(cert.cn)}` ({cert.kind or 'kind not named'}), valid until {cell(cert.enddate)}; "
+        f"team `{cell(team)}`. Its private key and password are not shown.",
+        "",
+        "| Target | Bundle ID | Profile | Kind | Expires | Entitlements checked against the profile |",
+        "|---|---|---|---|---|---|",
+    ]
+    lines += [f"| {' | '.join(cell(v) for v in r)} |" for r in sorted(rows, key=lambda r: r[1])]
+    lines.append("")
+    lines.append("Checked before signing, for every bundle: the profile is for this team and this bundle ID, lists the "
+                 "certificate, has not expired, and allows every entitlement Loop's entitlements file asks for. After "
+                 "signing: each signature read back (identifier, team, certificate, entitlements, embedded profile).")
+    if "App Store" in kinds:
+        lines.append("")
+        lines.append("App Store profiles: such a Loop.ipa installs only through TestFlight or the App Store, not "
+                     "directly on a phone.")
+    with open(path, "w") as f:
+        f.write("\n".join(lines) + "\n")
+
+
 # --- plan ------------------------------------------------------------------------------------------------------------
 
 def plan(app, signing_dir, loop_dir, out):
@@ -171,9 +226,10 @@ def plan(app, signing_dir, loop_dir, out):
         finish()
     app = app.rstrip("/")
     try:
-        cert, cert_info, cert_expired = p12_certificate(signing_dir)
-        print(f"   certificate: {cert_info}")
-        if cert_expired:
+        c = Certificate(signing_dir)
+        cert = c.der
+        print(f"   certificate: {c.info} ({c.kind or 'kind not named by its common name: not checked against the profiles'})")
+        if c.expired:
             error("the certificate in cert.p12 has expired")
     except ValueError as e:
         error(str(e))
@@ -186,7 +242,8 @@ def plan(app, signing_dir, loop_dir, out):
                 profiles.append(Profile(os.path.join(pdir, n)))
             except (ValueError, plistlib.InvalidFileException) as e:
                 error(f"profiles/{n}: {e}")
-    rows, used, kinds = [], set(), set()
+    rows, used, kinds, summary = [], set(), set(), []
+    base = main   # the app's own bundle id: main, or main + ".Loop" (see the top of this file)
     for b in bundles(app):
         rel = os.path.relpath(b, os.path.dirname(app))
         try:
@@ -194,15 +251,19 @@ def plan(app, signing_dir, loop_dir, out):
         except (OSError, KeyError, plistlib.InvalidFileException) as e:
             error(f"{rel}: no CFBundleIdentifier in its Info.plist ({e})")
             continue
-        if ident != main and not ident.startswith(main + "."):
-            error(f"{rel}: bundle id {ident} does not start with MAIN_APP_BUNDLE_IDENTIFIER {main} (was the app built "
+        if b == app and ident == main + ".Loop":
+            base = ident
+            print(f"   bundle ids: {base}, as LoopKit's browser build (MAIN_APP_BUNDLE_IDENTIFIER {main} + Loop's "
+                  f"\".Loop\"); app group group.{base}Group")
+        if ident != base and not ident.startswith(base + "."):
+            error(f"{rel}: bundle id {ident} does not start with MAIN_APP_BUNDLE_IDENTIFIER {base} (was the app built "
                   f"with another MAIN_APP_BUNDLE_IDENTIFIER?)")
             continue
-        if ident[len(main):] not in TARGETS:
+        if ident[len(base):] not in TARGETS:
             error(f"{rel}: bundle id {ident} is not one of Loop's known targets; add its entitlements file to TARGETS "
                   f"in tools/loop-signing.py")
             continue
-        target, ent_file = TARGETS[ident[len(main):]]
+        target, ent_file = TARGETS[ident[len(base):]]
         who = f"{target} ({ident})"
         if ent_file == "LOOP_ENTITLEMENTS":
             ent_file = os.environ.get("LOOP_ENTITLEMENTS") or "Loop/Loop.entitlements"
@@ -211,6 +272,10 @@ def plan(app, signing_dir, loop_dir, out):
         if not cands:
             have = ", ".join(f"{p.label()} for {p.appid or '?'}" for p in profiles) or "none"
             error(f"{who}: no profile in {pdir} is for this bundle id (profiles: {have})")
+            if b == app and base == main and any(p.matches(main + ".Loop") for p in profiles):
+                error(f"the profiles are for {main}.Loop, as in LoopKit's browser build, but the app was built as "
+                      f"{main}: set MAIN_APP_BUNDLE_IDENTIFIER in an xcconfig file (build-loop.sh does), not on the "
+                      f"build's command line, where it replaces Loop's \"$(inherited).Loop\"")
             continue
         cands.sort(key=lambda p: (p.team == team, cert in p.certs, not p.expired(), p.pattern == ident,
                                   len(p.pattern)), reverse=True)
@@ -224,6 +289,10 @@ def plan(app, signing_dir, loop_dir, out):
                   f"after adding that certificate to it in Apple Developer")
         if p.expired():
             error(f"{who}: profile {p.label()} expired on {p.expires:%Y-%m-%d}")
+        if not c.fits(p.kind):
+            need = "Apple Development" if p.kind == "Development" else "Apple Distribution"
+            error(f"{who}: profile {p.label()} is of kind {p.kind}, but cert.p12 holds a {c.kind} certificate "
+                  f"({c.cn}); {p.kind} profiles are signed with an {need} certificate")
         requested = {}
         if ent_file:
             path = os.path.join(loop_dir, ent_file)
@@ -232,7 +301,7 @@ def plan(app, signing_dir, loop_dir, out):
             except (OSError, plistlib.InvalidFileException) as e:
                 error(f"{who}: cannot read its entitlements file {path}: {e}")
                 continue
-        values = {"APP_GROUP_IDENTIFIER": f"group.{main}Group", "MAIN_APP_BUNDLE_IDENTIFIER": main,
+        values = {"APP_GROUP_IDENTIFIER": f"group.{base}Group", "MAIN_APP_BUNDLE_IDENTIFIER": base,
                   "PRODUCT_BUNDLE_IDENTIFIER": ident, "TeamIdentifierPrefix": team + ".",
                   "AppIdentifierPrefix": p.prefix + ".", "DEVELOPMENT_TEAM": team, "LOOP_DEVELOPMENT_TEAM": team}
         try:
@@ -264,8 +333,10 @@ def plan(app, signing_dir, loop_dir, out):
         rows.append((rel, p.path, ent_out, ident, target))
         kinds.add(p.kind)
         exp = f"{p.expires:%Y-%m-%d}" if p.expires else "?"
+        checked = ", ".join(sorted(requested)) or "(none beyond the identifiers)"
         print(f"   {who}: profile {p.label()}, {p.kind}, team {p.team}, expires {exp}")
-        print(f"      entitlements: {', '.join(sorted(requested)) or '(none beyond the identifiers)'}")
+        print(f"      entitlements: {checked}")
+        summary.append((target, ident, p.name, p.kind, exp, checked))
     for p in profiles:
         if p.path not in used:
             print(f"   (not used: {p.label()} for {p.appid or '?'})")
@@ -277,6 +348,7 @@ def plan(app, signing_dir, loop_dir, out):
         print(f"!! The profiles are of different kinds ({', '.join(sorted(kinds))}); usually all are the same kind.")
     with open(os.path.join(out, "cert.der"), "wb") as f:
         f.write(cert)
+    write_summary(os.path.join(out, "summary.md"), c, team, summary, kinds)
     # inside-out: deeper bundles first (extensions of the watch app, the watch app, the app's extensions, the app)
     rows.sort(key=lambda r: r[0].count(os.sep), reverse=True)
     with open(os.path.join(out, "plan.tsv"), "w") as f:

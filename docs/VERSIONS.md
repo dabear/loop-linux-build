@@ -16,6 +16,7 @@ Verified together on 2026-12-17: a clean Docker build on Ubuntu 26.04 x86-64, th
 | Xcode (for the iOS SDK) | 27.0 (`27A266a`); other versions in [the table below](#xcode-builds) | `get-xcode.sh` (`XCODE_VERSION`), workflows, `.github/scripts/xcode-app.sh` |
 | x86Sim's own parts (xtool, its Swift compiler changes, pymobiledevice3, Swift Build) | pinned by x86Sim per release, so fixed by the release above | x86Sim's `tools/dev/pins.toml` |
 | GitHub Actions | `actions/checkout`, `actions/cache`, `actions/upload-artifact` by commit SHA (their v4 on 2026-12-17) | `.github/workflows/*.yml` |
+| fastlane (signed builds with the Loop browser-build secrets only) | `2.240.1`, as LoopWorkspace's `Gemfile.lock`; its dependencies are resolved by `gem` at install time, not pinned | `.github/workflows/build-loop.yml` (`FASTLANE_VERSION`) |
 | Docker image on GitHub Actions | `ghcr.io/<owner>/loop-linux-build:<tag>`, the tag a hash of the `Dockerfile`, `*.sh` and `tools/` (so it follows the pins above) | `.github/scripts/loop-image.sh` |
 | These scripts, through `get.sh` | the latest release tag of this repository (main while there is none), or `LOOP_LINUX_BUILD_REF` | `get.sh` |
 
