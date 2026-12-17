@@ -10,6 +10,8 @@
 #   OUT        where logs and the screenshot go (default ~/loop-build-out)
 #   BUILD_ONLY=1  stop after the build: pack Loop.app as $OUT/Loop.app.tar.gz, no simulator
 set -euo pipefail
+# The compiler's module cache opens many files at once; a soft limit of 1024 (common in containers) is too low.
+ulimit -n "$(ulimit -Hn)" 2>/dev/null || true
 
 # LOOP_REPO / LOOP_REF: the old names, still accepted.
 LOOP_WORKSPACE="${LOOP_WORKSPACE:-${LOOP_REPO:-https://github.com/LoopKit/LoopWorkspace.git}}"

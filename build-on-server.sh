@@ -63,6 +63,9 @@ XCODE_SRC=$xcode_src ./build-in-docker.sh" || status=$?
 
 step "Download the results (also after a failure: the logs)"
 mkdir -p "$HERE/out"
+# Remove the previous run's results first, so a failed run cannot leave an old Loop.app.tar.gz looking current.
+rm -f "$HERE/out/Loop.app.tar.gz" "$HERE/out/apple-sim-screenshot.png" "$HERE/out/build.log" "$HERE/out/container.log" \
+  "$HERE/out/revision.txt" "$HERE/out/app.log" "$HERE/out/loop-running.png"
 if ! rsync -a -e "$SSH" "$HOST:loop-linux-build/out/" "$HERE/out/"; then
   echo "could not download the results" >&2
   [ "$status" != 0 ] || status=1

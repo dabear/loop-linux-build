@@ -34,6 +34,7 @@ Problems met while making this work, what caused them and what the scripts now d
 
 | Symptom | Cause | Fix |
 |---|---|---|
+| Build fails after about a minute; `build.log` has `clang dependency scanning failure ... 'Too many open files'` and `could not build module` | containers start with a soft limit of 1024 open files; the module cache needs more | `build-in-docker.sh` runs the container with `--ulimit nofile=524288:524288`, and `build-loop.sh` raises its own soft limit |
 | A script phase fails with `shopt: not found`, `Bad substitution` or `pushd: not found` | `/bin/sh` is `dash` (Debian, Ubuntu); Loop's scripts need bash | `setup-linux.sh` switches `/bin/sh` to bash without prompting (debconf) |
 | `plutil: command not found` or `/usr/libexec/PlistBuddy: No such file` | macOS-only tools | installed from `tools/` by `setup-linux.sh` |
 | Build fails in "Capture Build Details": `popd: .: invalid argument` | Loop's `capture-build-details.sh` runs `popd .`; macOS's bash 3.2 ignores the argument, bash 5 rejects it | `loop-fixes.sh` changes it to `popd` (worth fixing in Loop itself) |

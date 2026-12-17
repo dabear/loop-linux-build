@@ -47,7 +47,9 @@ rm -f "$OUTDIR"/{Loop.app.tar.gz,build.log,container.log,revision.txt,app.log,lo
 # this project's scripts run in it. Only Xcode itself is mounted, read-only.
 # LOOP_REPO: the old name of LOOP_WORKSPACE, still accepted.
 export LOOP_WORKSPACE="${LOOP_WORKSPACE:-${LOOP_REPO:-}}"
-docker run -d --name "$NAME" --privileged --network host \
+# --ulimit: containers start with a soft limit of 1024 open files, which the compiler's module cache exceeds
+# ("Too many open files").
+docker run -d --name "$NAME" --privileged --network host --ulimit nofile=524288:524288 \
   -v "$VOLUME:/home/builder" \
   --mount "type=bind,src=$XCODE_SRC,dst=/xcode/$XCODE_NAME,readonly" \
   -e XCODE_SRC="/xcode/$XCODE_NAME" -e LOOP_BRANCH="${LOOP_BRANCH:-${LOOP_REF:-dev}}" -e BUILD_ONLY="${BUILD_ONLY:-1}" \
