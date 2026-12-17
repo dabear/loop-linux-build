@@ -23,6 +23,8 @@ BUILD_SETTINGS="${BUILD_SETTINGS:-IPHONEOS_DEPLOYMENT_TARGET=17.6 WATCHOS_DEPLOY
 SIM="${SIM:-$HOME/sim/squashfs-root/AppRun}"
 . "$HOME/.loop-linux-env"   # written by setup-linux.sh: Swift (on arm64) and the plutil stand-in
 
+# Device commands name the phone explicitly; otherwise they act on the default device.
+phone() { "$SIM" --phone "$PHONE" "$@"; }
 step() { printf '\n== %s\n' "$*"; }
 mkdir -p "$OUT"
 
@@ -52,18 +54,16 @@ echo "built in $(( $(date +%s) - start )) s: $APP"
 
 step "Simulator device $PHONE ($MODEL)"
 "$SIM" device path "$PHONE" >/dev/null 2>&1 || "$SIM" device create --model "$MODEL" "$PHONE"
-# The simulator commands act on the device named by A64_DEVICE (its folder).
-export A64_DEVICE="$("$SIM" device path "$PHONE")"
 "$SIM" start "$PHONE" --wait 1200 || true
 # `start` can return while the phone is still booting; the first boot draws on the CPU and is slow.
-"$SIM" wait home 1800
+phone wait home 1800
 
 step "Install and launch"
-"$SIM" install "$APP"
+phone install "$APP"
 BUNDLE_ID="$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist")"
-"$SIM" launch "$BUNDLE_ID"
-"$SIM" wait app 300 || true
+phone launch "$BUNDLE_ID"
+phone wait app 300 || true
 sleep 10
-"$SIM" screenshot "$OUT/loop-running.png"
-"$SIM" logs "$BUNDLE_ID" --lines 80 > "$OUT/app.log" 2>&1 || true
+phone screenshot "$OUT/loop-running.png"
+phone logs "$BUNDLE_ID" --lines 80 > "$OUT/app.log" 2>&1 || true
 echo "screenshot: $OUT/loop-running.png"

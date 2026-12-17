@@ -45,7 +45,8 @@ if [ "$(basename "$(readlink -f /bin/sh)")" != bash ]; then
 fi
 
 # Ubuntu 24.04+ blocks unprivileged user namespaces, which the simulator uses; lift that instead of a password prompt.
-if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ] && \
+# Not inside Docker: that would change the host's kernel setting (run the container with --privileged instead).
+if [ ! -e /.dockerenv ] && [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ] && \
    [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" = 1 ]; then
   step "Allow unprivileged user namespaces (Ubuntu AppArmor default)"
   echo "kernel.apparmor_restrict_unprivileged_userns=0" | sudo tee /etc/sysctl.d/60-loop-linux-build-userns.conf >/dev/null
