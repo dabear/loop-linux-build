@@ -18,6 +18,7 @@ Build Loop itself never uses Apple ID secrets and never signs in to Apple.
 > yourself whether you may do this. Do not share the Xcode.xip or the SDK with others.
 
 > **Not for dosing.** A simulator build is for development and testing only, not for real diabetes management.
+> Signed builds for a real iPhone are an opt-in with their own warning: [Signed builds for a real iPhone](#signed-builds-for-a-real-iphone).
 
 ## What Build Loop does
 
@@ -30,6 +31,9 @@ Build Loop itself never uses Apple ID secrets and never signs in to Apple.
 4. Runs `build-in-docker.sh` with `BUILD_ONLY=1`, your `branch` and `loop_workspace`.
 5. Uploads `Loop.app.tar.gz`, `build.log` and `revision.txt` as an artifact (also when the build fails, so you can
    read the log). Artifacts are kept for 14 days.
+
+A device build adds a check of the opt-in at the start, decodes the signing secrets before the build, deletes them
+after it, and uploads `Loop.ipa` instead of `Loop.app.tar.gz` ([details](#signed-builds-for-a-real-iphone)).
 
 The job has a 4-hour timeout, only the `contents: read` permission, and one run at a time per branch (later runs wait).
 
@@ -108,6 +112,8 @@ A value typed when starting a run wins over the variable.
 - `loop_workspace`: LoopWorkspace git URL, to build a fork (empty: the `LOOP_WORKSPACE` variable, else
   `https://github.com/LoopKit/LoopWorkspace.git`)
 - `xcode_version`: the Xcode version in the cache (default `27.0`)
+- `build_target`: `simulator` (default) or `device`, and `device_build_ack` for a device build (see
+  [Signed builds for a real iPhone](#signed-builds-for-a-real-iphone))
 
 A weekly schedule is in the file but commented out. Remove the `#` characters to enable it. A weekly build also keeps
 the cached Xcode.xip from expiring; with a URL instead, use one that stays valid.
@@ -123,6 +129,58 @@ the cached Xcode.xip from expiring; with a URL instead, use one that stays valid
    ```
 
    This installs the app on a freshly erased iPhone in Apple's Simulator.
+
+## Signed builds for a real iPhone
+
+With `build_target` set to `device`, Build Loop makes a signed `Loop.ipa` for real iPhones with your certificate and
+provisioning profiles (README, [Signed builds for a real iPhone](../README.md#signed-builds-for-a-real-iphone): what
+you need, which profiles, what is checked).
+
+> **Read this first.** Loop is an automated insulin dosing app. This build uses a toolchain that neither Apple nor
+> LoopKit has validated: swift.org's Swift compiler with x86Sim's changes, and Linux stand-ins for Xcode's tools. A
+> wrong build can dose wrongly. Test it thoroughly before you rely on it. This is not medical advice. The run stops
+> unless you tick `device_build_ack`, and it repeats this warning in the log.
+
+> **Use a private repository.** Anyone with read access to a repository can download its workflow artifacts. In a
+> public repository that is everyone, so your signed `Loop.ipa` (with your team ID and profiles embedded) would be
+> public. The workflow warns when the repository is public. Anyone who can edit workflows can also read the secrets.
+
+**Secrets** (**Settings > Secrets and variables > Actions > New repository secret**):
+
+| Secret | Value |
+|---|---|
+| `SIGNING_P12_BASE64` | the certificate with its private key, `cert.p12`, base64-encoded |
+| `SIGNING_P12_PASSWORD` | its password |
+| `SIGNING_PROFILES_TAR_BASE64` | a tar of the `.mobileprovision` files (any folders inside; xz-compressed recommended), base64-encoded |
+| `TEAM_ID` | your Apple team ID (10 characters) |
+
+Optional repository variable: `MAIN_APP_BUNDLE_IDENTIFIER` (default `com.<TEAM_ID>.loopkit`).
+
+With the [GitHub CLI](https://cli.github.com), from the folder described in the README (nothing is pasted, nothing goes
+into the shell's history):
+
+```sh
+cd ~/loop-signing
+base64 < cert.p12 | gh secret set SIGNING_P12_BASE64 --repo you/loop-linux-build
+gh secret set SIGNING_P12_PASSWORD --repo you/loop-linux-build < cert.password
+tar -cJf - profiles | base64 | gh secret set SIGNING_PROFILES_TAR_BASE64 --repo you/loop-linux-build
+gh secret set TEAM_ID --repo you/loop-linux-build --body ABCDE12345
+```
+
+A secret can hold at most 48 KB. Six profiles usually fit when compressed with xz (`-J`), since they share Apple's
+certificate chain; check with `tar -cJf - profiles | base64 | wc -c`.
+
+**Start it:** **Actions** > **Build Loop** > **Run workflow**, `build_target` = `device`, tick `device_build_ack`.
+
+**What the workflow does with the secrets.** Only in the build job, after Xcode is in place, it decodes them into a
+0700 folder under the runner's temporary folder (files 0600, only the `.mobileprovision` files kept from the tar),
+masks the password in the log, and gives `build-in-docker.sh` that folder's path as `SIGNING_DIR`. The container
+mounts it read-only; the values are never command-line arguments, container variables or log lines. A step that runs
+even after a failure deletes the folder, and it is never part of the artifact. The artifact then contains `Loop.ipa`,
+`build.log` and `revision.txt`, kept for 14 days.
+
+**Not yet tested on GitHub's runners**: the device build, real signing, and installing the result on a phone (see the
+README).
 
 ## Time and cost
 

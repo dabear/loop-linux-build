@@ -8,7 +8,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 # IPv4 for apt: on some networks IPv6 to Ubuntu's archive is many times slower.
 RUN echo 'Acquire::ForceIPv4 "true";' > /etc/apt/apt.conf.d/99force-ipv4 \
  && apt-get update -qq && apt-get install -y -qq sudo git curl ca-certificates python3 python3-venv python3-dev \
-    libssl3t64 libvulkan1 mesa-vulkan-drivers zip rsync build-essential clang librsvg2-bin poppler-utils \
+    libssl3t64 libvulkan1 mesa-vulkan-drivers zip unzip openssl rsync build-essential clang librsvg2-bin poppler-utils \
     libheif-examples libimobiledevice-dev libssl-dev libxml2-16 liblzma-dev zlib1g-dev libcurl4-openssl-dev \
     libsqlite3-dev uuid-dev libncurses-dev usbmuxd libimobiledevice-utils && rm -rf /var/lib/apt/lists/* \
  && useradd -m -s /bin/bash builder && echo 'builder ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/builder

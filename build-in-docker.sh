@@ -9,6 +9,9 @@
 #               in the container
 #   LOOP_WORKSPACE, SCHEME, BUILD_SETTINGS, RUNTIME_BUILD, SIM_VER, SIM_SHA256, SWIFT_VER, PHONE, MODEL: passed to the
 #               container when set (see README, Settings you can change)
+#   BUILD_TARGET=device  a signed out/Loop.ipa for real iPhones; needs DEVICE_BUILD_ACK=1, SIGNING_DIR and TEAM_ID
+#               (README, "Signed builds for a real iPhone"). SIGNING_DIR is mounted read-only; no secret is a
+#               container variable.
 # Exits non-zero when the build fails or produces no app.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -17,6 +20,26 @@ NAME=loop-linux-build      # image and container
 VOLUME=loop-linux-home     # downloads and toolchain, kept between runs
 die() { echo "error: $*" >&2; exit 1; }
 step() { printf '\n== %s\n' "$*"; }
+
+BUILD_TARGET="${BUILD_TARGET:-simulator}"
+RESULT=Loop.app.tar.gz
+DEVICE_ARGS=()
+case "$BUILD_TARGET" in
+  simulator) ;;
+  device)
+    # Before anything is downloaded: the opt-in, the warning, the signing inputs (checked again in the container)
+    . "$HERE/device-build.sh"
+    device_check_ack || exit 1
+    device_warning start
+    device_check_inputs "$HERE" || exit 1
+    SIGNING_SRC="$(cd "$SIGNING_DIR" && pwd -P)"
+    RESULT=Loop.ipa
+    BUILD_ONLY=1   # no simulator in a device build
+    DEVICE_ARGS=(--mount "type=bind,src=$SIGNING_SRC,dst=/run/signing,readonly" -e SIGNING_DIR=/run/signing
+                 -e BUILD_TARGET -e DEVICE_BUILD_ACK -e TEAM_ID -e MAIN_APP_BUNDLE_IDENTIFIER)
+    export BUILD_TARGET DEVICE_BUILD_ACK TEAM_ID MAIN_APP_BUNDLE_IDENTIFIER ;;
+  *) die "BUILD_TARGET must be simulator or device (got \"$BUILD_TARGET\")" ;;
+esac
 
 # Preflight: Docker usable, CPU, disk. Before anything big is downloaded.
 command -v docker >/dev/null || die "Docker is not installed. Install it (https://docs.docker.com/engine/install/),
@@ -42,9 +65,10 @@ step "Setup and build in the container (the first run can take 30 minutes or mor
 echo "   Only progress lines are shown here; the full log is saved to out/container.log at the end."
 docker rm -f "$NAME" >/dev/null 2>&1 || true   # a container left over from an earlier run
 # Results from an earlier run must not pass for this run's.
-rm -f "$OUTDIR"/{Loop.app.tar.gz,build.log,container.log,revision.txt,app.log,loop-running.png}
+rm -f "$OUTDIR"/{Loop.app.tar.gz,Loop.ipa,build.log,container.log,revision.txt,app.log,loop-running.png}
 # --privileged: the simulator tool uses user namespaces. It gives the container full access to this computer, so only
-# this project's scripts run in it. Only Xcode itself is mounted, read-only.
+# this project's scripts run in it. Only Xcode itself is mounted, read-only (and for a device build SIGNING_DIR,
+# read-only, at /run/signing: the certificate and its password are files there, never container variables).
 # LOOP_REPO: the old name of LOOP_WORKSPACE, still accepted.
 export LOOP_WORKSPACE="${LOOP_WORKSPACE:-${LOOP_REPO:-}}"
 # --ulimit: containers start with a soft limit of 1024 open files, which the compiler's module cache exceeds
@@ -54,7 +78,7 @@ docker run -d --name "$NAME" --privileged --network host --ulimit nofile=524288:
   --mount "type=bind,src=$XCODE_SRC,dst=/xcode/$XCODE_NAME,readonly" \
   -e XCODE_SRC="/xcode/$XCODE_NAME" -e LOOP_BRANCH="${LOOP_BRANCH:-${LOOP_REF:-dev}}" -e BUILD_ONLY="${BUILD_ONLY:-1}" \
   -e LOOP_WORKSPACE -e SCHEME -e BUILD_SETTINGS -e RUNTIME_BUILD -e SIM_VER -e SIM_SHA256 -e SWIFT_VER -e PHONE -e MODEL \
-  "$NAME" >/dev/null
+  ${DEVICE_ARGS[@]+"${DEVICE_ARGS[@]}"} "$NAME" >/dev/null
 # Stop the container too when this script is interrupted (Ctrl-C, or a cancelled CI job).
 trap 'echo; echo "stopping the build container"; docker stop -t 5 "$NAME" >/dev/null 2>&1; exit 130' INT TERM
 # The filter only decides what is shown; the build's result comes from `docker wait` below.
@@ -72,6 +96,10 @@ if [ "$status" != 0 ]; then
   echo "error: the build stopped (exit $status). Full log: $OUTDIR/container.log (and build.log if the build started)" >&2
   exit "$status"
 fi
-[ -s "$OUTDIR/Loop.app.tar.gz" ] || die "the container finished but $OUTDIR/Loop.app.tar.gz is missing; see $OUTDIR/container.log"
-echo "Done: $OUTDIR/Loop.app.tar.gz"
-echo "Run it in Apple's Simulator on a Mac: copy it there and run ./run-in-apple-simulator.sh Loop.app.tar.gz"
+[ -s "$OUTDIR/$RESULT" ] || die "the container finished but $OUTDIR/$RESULT is missing; see $OUTDIR/container.log"
+echo "Done: $OUTDIR/$RESULT"
+if [ "$BUILD_TARGET" = device ]; then
+  device_warning end
+else
+  echo "Run it in Apple's Simulator on a Mac: copy it there and run ./run-in-apple-simulator.sh Loop.app.tar.gz"
+fi

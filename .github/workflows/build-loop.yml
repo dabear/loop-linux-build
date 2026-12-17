@@ -2,6 +2,8 @@ name: Build Loop
 
 # Builds the Loop iOS app (simulator build) on a GitHub-hosted Linux runner with build-in-docker.sh.
 # Read docs/GITHUB-ACTIONS.md first: it covers where Xcode comes from and Apple's license terms.
+# build_target device (opt-in, device_build_ack must be ticked): a signed Loop.ipa for real iPhones, with the secrets
+# SIGNING_P12_BASE64, SIGNING_P12_PASSWORD, SIGNING_PROFILES_TAR_BASE64 and TEAM_ID (docs/GITHUB-ACTIONS.md).
 # Xcode.xip comes from the cache the one-off "Get Xcode (one-off)" workflow fills (key xcode-xip-<xcode_version>), or
 # from the XCODE_XIP_URL secret. This workflow never uses Apple ID secrets and never signs in to Apple.
 
@@ -20,6 +22,15 @@ on:
         description: Xcode version in the cache (as given to Get Xcode)
         type: string
         default: '27.0'
+      build_target:
+        description: "simulator (default), or device: a signed Loop.ipa for real iPhones (docs/GITHUB-ACTIONS.md, signing secrets)"
+        type: choice
+        options: [simulator, device]
+        default: simulator
+      device_build_ack:
+        description: "Device builds only: I have read the warning in docs/GITHUB-ACTIONS.md (toolchain not validated by Apple or LoopKit, for an insulin dosing app; not medical advice)"
+        type: boolean
+        default: false
   # Weekly build, Mondays 05:00 UTC. Uncomment to enable (scheduled runs use the defaults).
   # schedule:
   #   - cron: '0 5 * * 1'
@@ -41,7 +52,23 @@ jobs:
       LOOP_BRANCH: ${{ inputs.branch || vars.LOOP_BRANCH || 'dev' }}
       LOOP_WORKSPACE: ${{ inputs.loop_workspace || vars.LOOP_WORKSPACE || 'https://github.com/LoopKit/LoopWorkspace.git' }}
       XCODE_VERSION: ${{ inputs.xcode_version || '27.0' }}
+      BUILD_TARGET: ${{ inputs.build_target || 'simulator' }}
     steps:
+      - name: Device build opt-in and warning
+        if: env.BUILD_TARGET == 'device'
+        env:
+          ACK: ${{ inputs.device_build_ack }}
+          PRIVATE_REPO: ${{ github.event.repository.private }}
+        run: |
+          if [ "$ACK" != true ]; then
+            echo "::error::A device build needs the input device_build_ack ticked, after reading the warning in docs/GITHUB-ACTIONS.md (Signed builds for a real iPhone)."
+            exit 1
+          fi
+          echo "::warning::DEVICE BUILD of Loop, an automated insulin dosing app, with a toolchain neither Apple nor LoopKit has validated (swift.org's Swift compiler with x86Sim's changes, Linux stand-ins for Xcode's tools). Test it thoroughly before you rely on it. This is not medical advice."
+          if [ "$PRIVATE_REPO" != true ]; then
+            echo "::warning::This repository is public: its artifacts, including the signed Loop.ipa, can be downloaded by anyone. Use a private repository for device builds (docs/GITHUB-ACTIONS.md)."
+          fi
+
       - name: Restore Xcode.xip from the cache
         id: xcode-cache
         uses: actions/cache/restore@v4
@@ -114,11 +141,57 @@ jobs:
           fi
           echo "XCODE_SRC=$dir/Xcode.xip" >> "$GITHUB_ENV"
 
+      # Device builds only. The secrets are decoded into a 0700 folder of this job (files 0600), which build-in-docker.sh
+      # mounts read-only into the container; nothing in it is printed or uploaded, and the step after the build deletes it.
+      - name: Decode the signing secrets
+        if: env.BUILD_TARGET == 'device'
+        env:
+          SIGNING_P12_BASE64: ${{ secrets.SIGNING_P12_BASE64 }}
+          SIGNING_P12_PASSWORD: ${{ secrets.SIGNING_P12_PASSWORD }}
+          SIGNING_PROFILES_TAR_BASE64: ${{ secrets.SIGNING_PROFILES_TAR_BASE64 }}
+          TEAM_ID: ${{ secrets.TEAM_ID }}
+        run: |
+          set -euo pipefail
+          missing=""
+          for s in SIGNING_P12_BASE64 SIGNING_P12_PASSWORD SIGNING_PROFILES_TAR_BASE64 TEAM_ID; do
+            [ -n "${!s:-}" ] || missing="$missing $s"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::A device build needs these repository secrets:$missing (docs/GITHUB-ACTIONS.md, Signed builds for a real iPhone)."
+            exit 1
+          fi
+          echo "::add-mask::$SIGNING_P12_PASSWORD"
+          umask 077
+          dir="$RUNNER_TEMP/signing"
+          rm -rf "$dir"
+          mkdir -m 700 "$dir" "$dir/profiles" "$dir/unpack"
+          # printf is a shell builtin: the values never appear in a process's arguments
+          printf '%s' "$SIGNING_P12_BASE64" | base64 -d > "$dir/cert.p12"
+          printf '%s\n' "$SIGNING_P12_PASSWORD" > "$dir/cert.password"
+          printf '%s' "$SIGNING_PROFILES_TAR_BASE64" | base64 -d > "$dir/profiles.tar"
+          # Only the .mobileprovision files are kept, flattened into profiles/
+          tar -xf "$dir/profiles.tar" -C "$dir/unpack" --no-same-owner --no-same-permissions
+          find "$dir/unpack" -type f -name '*.mobileprovision' -exec mv {} "$dir/profiles/" \;
+          rm -rf "$dir/unpack" "$dir/profiles.tar"
+          chmod 600 "$dir/cert.p12" "$dir/cert.password"
+          chmod 600 "$dir"/profiles/* 2>/dev/null || true
+          echo "Signing files decoded: cert.p12, cert.password, $(find "$dir/profiles" -type f | wc -l) profiles"
+          echo "SIGNING_DIR=$dir" >> "$GITHUB_ENV"
+
       - name: Build Loop in Docker
         env:
           BUILD_ONLY: '1'
+          DEVICE_BUILD_ACK: ${{ env.BUILD_TARGET == 'device' && inputs.device_build_ack && '1' || '' }}
+          TEAM_ID: ${{ env.BUILD_TARGET == 'device' && secrets.TEAM_ID || '' }}
+          MAIN_APP_BUNDLE_IDENTIFIER: ${{ env.BUILD_TARGET == 'device' && vars.MAIN_APP_BUNDLE_IDENTIFIER || '' }}
         run: ./build-in-docker.sh
 
+      - name: Remove the signing files
+        if: always() && env.BUILD_TARGET == 'device'
+        run: rm -rf "$RUNNER_TEMP/signing"
+
+      # Artifacts can be downloaded by everyone with read access to the repository: in a public repository, anyone
+      # (the first step warns). The signing files are not in out/ and are never uploaded.
       - name: Upload build output
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
@@ -126,6 +199,7 @@ jobs:
           name: loop-build-${{ github.run_id }}
           path: |
             out/Loop.app.tar.gz
+            out/Loop.ipa
             out/build.log
             out/revision.txt
             revision.txt

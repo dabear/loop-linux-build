@@ -9,11 +9,30 @@
 #              not run here, since Apple's Simulator needs Xcode on this Mac)
 #   LOOP_BRANCH   LoopWorkspace branch or tag (default dev)
 #   NO_SIM=1   stop after downloading the app
+#   BUILD_TARGET=device  a signed out/Loop.ipa for real iPhones (DEVICE_BUILD_ACK=1, SIGNING_DIR, TEAM_ID: README,
+#              "Signed builds for a real iPhone"). SIGNING_DIR is copied to the server's ~/.loop-linux-signing (0700)
+#              for the run only and deleted afterwards, also when the build fails.
 # Never signs in to Apple: with no Xcode here or on the server it stops and names the one-off command.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 HOST="${1:?usage: $0 user@server}"
 SSH="${SSH:-ssh}"
+BUILD_TARGET="${BUILD_TARGET:-simulator}"
+RESULT=Loop.app.tar.gz
+device_env=""
+case "$BUILD_TARGET" in
+  simulator) ;;
+  device)
+    . "$HERE/device-build.sh"
+    device_check_ack || exit 1
+    device_warning start
+    device_check_inputs "$HERE" || exit 1
+    RESULT=Loop.ipa
+    NO_SIM=1   # a device build has no simulator app to run
+    # TEAM_ID and the bundle ID are not secret (they are in every signed app); the files go over rsync, below
+    device_env="BUILD_TARGET=device DEVICE_BUILD_ACK=1 SIGNING_DIR=\"\$HOME/.loop-linux-signing\" TEAM_ID=$(printf %q "$TEAM_ID") MAIN_APP_BUNDLE_IDENTIFIER=$(printf %q "$MAIN_APP_BUNDLE_IDENTIFIER") " ;;
+  *) echo "error: BUILD_TARGET must be simulator or device (got \"$BUILD_TARGET\")" >&2; exit 1 ;;
+esac
 if [ -z "${XCODE_APP:-}" ]; then
   for XCODE_APP in /Applications/Xcode*.app; do [ -d "$XCODE_APP" ] && break; done
 elif [ ! -d "$XCODE_APP" ]; then
@@ -56,16 +75,24 @@ else
   fi
 fi
 
+if [ "$BUILD_TARGET" = device ]; then
+  step "Copy the signing files to the server's ~/.loop-linux-signing (0700; deleted at the end)"
+  trap 'remote "rm -rf ~/.loop-linux-signing" </dev/null \
+    || echo "warning: could not delete ~/.loop-linux-signing on $HOST: delete it yourself" >&2' EXIT
+  remote 'rm -rf ~/.loop-linux-signing && mkdir -m 700 ~/.loop-linux-signing' </dev/null
+  rsync -a --chmod=D700,F600 -e "$SSH" "$(cd "$SIGNING_DIR" && pwd -P)/" "$HOST:.loop-linux-signing/"
+fi
+
 step "Build in Docker on the server (build-in-docker.sh; setup is skipped where already done)"
 status=0
-remote "cd ~/loop-linux-build && LOOP_BRANCH=$(printf %q "$LOOP_BRANCH") LOOP_WORKSPACE=$(printf %q "$LOOP_WORKSPACE") BUILD_ONLY=1 \
+remote "cd ~/loop-linux-build && ${device_env}LOOP_BRANCH=$(printf %q "$LOOP_BRANCH") LOOP_WORKSPACE=$(printf %q "$LOOP_WORKSPACE") BUILD_ONLY=1 \
 XCODE_SRC=$xcode_src ./build-in-docker.sh" || status=$?
 
 step "Download the results (also after a failure: the logs)"
 mkdir -p "$HERE/out"
 # Remove the previous run's results first, so a failed run cannot leave an old Loop.app.tar.gz looking current.
-rm -f "$HERE/out/Loop.app.tar.gz" "$HERE/out/apple-sim-screenshot.png" "$HERE/out/build.log" "$HERE/out/container.log" \
-  "$HERE/out/revision.txt" "$HERE/out/app.log" "$HERE/out/loop-running.png"
+rm -f "$HERE/out/Loop.app.tar.gz" "$HERE/out/Loop.ipa" "$HERE/out/apple-sim-screenshot.png" "$HERE/out/build.log" \
+  "$HERE/out/container.log" "$HERE/out/revision.txt" "$HERE/out/app.log" "$HERE/out/loop-running.png"
 if ! rsync -a -e "$SSH" "$HOST:loop-linux-build/out/" "$HERE/out/"; then
   echo "could not download the results" >&2
   [ "$status" != 0 ] || status=1
@@ -74,6 +101,11 @@ ls -lh "$HERE/out"
 if [ "$status" != 0 ]; then
   echo "error: the build on the server failed (exit $status); see out/container.log and out/build.log" >&2
   exit "$status"
+fi
+if [ "$BUILD_TARGET" = device ]; then
+  [ -s "$HERE/out/$RESULT" ] || { echo "error: no out/$RESULT came back; see out/container.log" >&2; exit 1; }
+  echo "Done: $HERE/out/$RESULT"
+  device_warning end
 fi
 
 [ "${NO_SIM:-0}" = 1 ] && exit 0
