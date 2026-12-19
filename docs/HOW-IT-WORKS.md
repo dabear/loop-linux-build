@@ -93,9 +93,11 @@ build, real signing and a real fastlane match run are not yet verified ([details
 Tested only with stand-ins (`tests/safeguards-flow.sh`, on Linux or a Mac): the safety note, the build details in the
 app (with a minimal copy of Loop's `capture-build-details.sh`), the test step and the device gate, the signing-file
 check, `LOOP_IMAGE`, `get.sh`'s choice of version, the image tag, and the workflows' cache check, artifact names and
-summary. **Not yet verified for real**: the build details in a real Loop build, Loop's unit tests under x86Sim, the
-two GitHub workflows end to end (GitHub Container Registry, the schedule, the cache lifetime), and a tagged release
-for `get.sh` (none exists yet, so it uses main).
+summary. Also with stand-ins (`tests/downloads-flow.sh`): the mirror fallback of the pinned downloads, the check for
+Apple software in the images, and the tools image's tag and push logic. **Not yet verified for real**: the build
+details in a real Loop build, Loop's unit tests under x86Sim, the two GitHub workflows end to end (GitHub Container
+Registry, the schedule, the cache lifetime), building the tools image (`prepare-tools.sh` in `docker build`) and a
+build in it, and a tagged release for `get.sh` (none exists yet, so it uses main).
 
 ## Licenses and Apple's terms
 

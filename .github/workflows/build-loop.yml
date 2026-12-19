@@ -12,11 +12,14 @@ name: 2 · Build Loop
 # Three jobs, one after the other:
 #   preflight  seconds: is Xcode in the cache (if not, it stops at once and says to run "1 · Get Xcode (one time)"
 #              again), and the device-build opt-in
-#   image      this project's Docker image in GitHub Container Registry, ghcr.io/<owner>/loop-linux-build:<hash of the
-#              Dockerfile and the scripts it copies>: built and pushed only when that hash is new (about 13 minutes),
-#              otherwise left as it is. The only job with packages: write
-#   build      restores Xcode, pulls the image, builds Loop, writes the run summary, uploads the results (also the
-#              logs of a failed run)
+#   image      this project's Docker images in GitHub Container Registry: the base image
+#              ghcr.io/<owner>/loop-linux-build:<hash of the Dockerfile and the scripts it copies>, and the tools image
+#              ...:tools-<hash of that and Dockerfile.tools> (Swift, the simulator tool and x86Sim's dev tools already
+#              installed, which saves each build about 20 minutes). Each is built, checked for Apple software and pushed
+#              only when its hash is new (about 13 and 25 minutes), otherwise left as it is. The only job with
+#              packages: write
+#   build      restores Xcode, pulls the tools image (the base image if the tools image did not build), builds Loop,
+#              writes the run summary, uploads the results (also the logs of a failed run)
 # Xcode comes from the cache "1 · Get Xcode (one time)" fills, in this order: Xcode.app from GitHub's macOS runner (key
 # xcode-app-<xcode_version>-<build>, checked against its SHA-256 and unpacked here), Xcode.xip from Apple with an Apple
 # ID (key xcode-xip-<xcode_version>), or the XCODE_XIP_URL secret. This workflow never uses Apple ID secrets and never
@@ -176,16 +179,18 @@ jobs:
         run: .github/scripts/match-signing.sh check
 
   image:
-    name: Docker image (built only when it changed)
+    name: Docker images (built only when they changed)
     needs: preflight
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     permissions:
       contents: read
       packages: write   # the only job that pushes to GitHub Container Registry
     outputs:
       image: ${{ steps.image.outputs.image }}
       built: ${{ steps.image.outputs.built }}
+      tools_image: ${{ steps.image.outputs.tools_image }}
+      tools_built: ${{ steps.image.outputs.tools_built }}
     steps:
       - name: Check out the scripts
         timeout-minutes: 5
@@ -193,11 +198,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Use the image in the registry, or build and push it
+      # Base image, then tools image: each checked for Apple software before it is pushed (no-apple-software.sh)
+      - name: Use the images in the registry, or build and push them
         id: image
-        timeout-minutes: 40
+        timeout-minutes: 85
         env:
           GH_TOKEN: ${{ github.token }}
+          LOOP_TOOLS_IMAGE: ${{ vars.LOOP_TOOLS_IMAGE }}   # off: no tools image (docs/GITHUB-ACTIONS.md)
         run: .github/scripts/loop-image.sh ensure
 
   build:
@@ -209,8 +216,12 @@ jobs:
       contents: read
       packages: read   # to pull the image
     env:
-      LOOP_IMAGE: ${{ needs.image.outputs.image }}
-      IMAGE_BUILT: ${{ needs.image.outputs.built }}
+      # The tools image, or the base image when there is none (it did not build, or LOOP_TOOLS_IMAGE is off)
+      LOOP_IMAGE: ${{ needs.image.outputs.tools_image || needs.image.outputs.image }}
+      IMAGE_BUILT: ${{ needs.image.outputs.tools_image && needs.image.outputs.tools_built || needs.image.outputs.built }}
+      # No volume for the home folder: a run starts clean anyway, and the tools image's tools are used where they are
+      # instead of being copied into a volume (about 6 GB less on the runner's disk)
+      LOOP_VOLUME: none
       LOOP_TESTS: ${{ inputs.loop_tests == 'run' && '1' || '' }}
       SKIP_LOOP_TESTS: ${{ inputs.loop_tests == 'skip' && '1' || '' }}
     steps:

@@ -1,0 +1,12 @@
+# The tools image, for GitHub Actions: the image of ./Dockerfile plus everything setup-linux.sh installs that needs no
+# Xcode (Swift, the simulator tool unpacked, xtool and x86Sim's other dev tools), installed by prepare-tools.sh as the
+# builder user when this image is built. A build in it only adds the iOS SDK from Xcode and builds Loop.
+# .github/scripts/loop-image.sh builds it with BASE_IMAGE set to the pushed base image, tags it tools-<hash of that tag
+# and this file>, checks that no Apple software is in it, and pushes it. Copies nothing: prepare-tools.sh and the scripts
+# it uses are in the base image already. build-in-docker.sh on your own computer does not need it.
+ARG BASE_IMAGE=loop-linux-build
+FROM ${BASE_IMAGE}
+USER builder
+WORKDIR /opt/loop-linux-build
+RUN bash ./prepare-tools.sh
+CMD ["./run-on-linux.sh"]

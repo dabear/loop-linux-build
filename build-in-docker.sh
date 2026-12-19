@@ -10,8 +10,13 @@
 #   LOOP_IMAGE  a prebuilt image of this project's Dockerfile and scripts to use instead of building one (GitHub
 #               Actions pulls it from GitHub Container Registry); pulled if it is not here yet. Unset (the default):
 #               the image loop-linux-build is built here, as always
+#   LOOP_VOLUME the Docker volume that keeps the container's home folder (downloads, toolchain) between runs (default
+#               loop-linux-home). none: no volume, the home folder stays in the container, so the next run starts from
+#               the image again (GitHub Actions: every run starts clean anyway, and the tools image's tools are then
+#               used in place instead of being copied into a new volume)
 #   LOOP_WORKSPACE, LOOP_COMMIT, SCHEME, BUILD_SETTINGS, RUNTIME_BUILD, SIM_VER, SIM_SHA256, SWIFT_VER, PHONE, MODEL,
-#   LOOP_TESTS, SKIP_LOOP_TESTS, LOOP_TEST_TARGETS, CI_RUN_URL: passed to the container when set (README, Settings)
+#   LOOP_TESTS, SKIP_LOOP_TESTS, LOOP_TEST_TARGETS, CI_RUN_URL, LOOP_LINUX_MIRROR: passed to the container when set
+#   (README, Settings)
 #   BUILD_TARGET=device  a signed out/Loop.ipa for real iPhones; needs DEVICE_BUILD_ACK=1, SIGNING_DIR and TEAM_ID
 #               (README, "Signed builds for a real iPhone"). SIGNING_DIR is mounted read-only; no secret is a
 #               container variable.
@@ -20,8 +25,10 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 OUTDIR="$HERE/out"
 NAME=loop-linux-build      # image (when built here) and container
-VOLUME=loop-linux-home     # downloads and toolchain, kept between runs
+VOLUME="${LOOP_VOLUME:-loop-linux-home}"   # downloads and toolchain, kept between runs (none: not kept)
 IMAGE="${LOOP_IMAGE:-$NAME}"
+VOLUME_ARGS=(-v "$VOLUME:/home/builder")
+[ "$VOLUME" != none ] || VOLUME_ARGS=()
 die() { echo "error: $*" >&2; exit 1; }
 step() { printf '\n== %s\n' "$*"; }
 . "$HERE/safety.sh"
@@ -81,7 +88,11 @@ else
   docker build -q --network host -t "$NAME" "$HERE" >/dev/null
 fi
 
-step "Setup and build in the container (the first run can take 30 minutes or more; later runs reuse the volume $VOLUME)"
+if [ "$VOLUME" = none ]; then
+  step "Setup and build in the container (no volume: LOOP_VOLUME=none, so nothing is kept for the next run)"
+else
+  step "Setup and build in the container (the first run can take 30 minutes or more; later runs reuse the volume $VOLUME)"
+fi
 echo "   Only progress lines are shown here; the full log is saved to out/container.log at the end."
 docker rm -f "$NAME" >/dev/null 2>&1 || true   # a container left over from an earlier run
 # Results from an earlier run must not pass for this run's.
@@ -95,11 +106,11 @@ CI_RUN_URL="$(ci_run_url)"; export CI_RUN_URL   # the build details in the app: 
 # --ulimit: containers start with a soft limit of 1024 open files, which the compiler's module cache exceeds
 # ("Too many open files").
 docker run -d --name "$NAME" --privileged --network host --ulimit nofile=524288:524288 \
-  -v "$VOLUME:/home/builder" \
+  ${VOLUME_ARGS[@]+"${VOLUME_ARGS[@]}"} \
   --mount "type=bind,src=$XCODE_SRC,dst=/xcode/$XCODE_NAME,readonly" \
   -e XCODE_SRC="/xcode/$XCODE_NAME" -e LOOP_BRANCH="${LOOP_BRANCH:-${LOOP_REF:-dev}}" -e BUILD_ONLY="${BUILD_ONLY:-1}" \
   -e LOOP_WORKSPACE -e LOOP_COMMIT -e SCHEME -e BUILD_SETTINGS -e RUNTIME_BUILD -e SIM_VER -e SIM_SHA256 -e SWIFT_VER -e PHONE -e MODEL \
-  -e LOOP_TESTS -e SKIP_LOOP_TESTS -e LOOP_TEST_TARGETS -e CI_RUN_URL -e SAFETY_NOTICE_SHOWN=1 \
+  -e LOOP_TESTS -e SKIP_LOOP_TESTS -e LOOP_TEST_TARGETS -e CI_RUN_URL -e LOOP_LINUX_MIRROR -e SAFETY_NOTICE_SHOWN=1 \
   ${DEVICE_ARGS[@]+"${DEVICE_ARGS[@]}"} "$IMAGE" >/dev/null
 # The logs, also when this script is stopped before the end
 save_logs() {

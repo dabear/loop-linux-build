@@ -204,6 +204,11 @@ check "the note before and after the build; not again inside the container" eval
   grep "^DOCKER: run" "$T/stub.log" | grep -qF -- "-e SAFETY_NOTICE_SHOWN=1"'
 check "the GitHub run link is passed into the container (for the app's build details)" eval 'grep "^DOCKER: run" "$T/stub.log" | grep -qF -- "-e CI_RUN_URL" && grep -qF "CI_RUN_URL" "$T/proj/build-in-docker.sh"'
 check "LOOP_TESTS and SKIP_LOOP_TESTS are passed into the container" eval 'grep "^DOCKER: run" "$T/stub.log" | grep -F -- "-e LOOP_TESTS" | grep -qF -- "-e SKIP_LOOP_TESTS"'
+check "LOOP_LINUX_MIRROR is passed into the container; the home folder is the volume loop-linux-home by default" eval 'grep "^DOCKER: run" "$T/stub.log" | grep -F -- "-e LOOP_LINUX_MIRROR" | grep -qF -- "-v loop-linux-home:/home/builder"'
+: >"$T/stub.log"
+run novolume XCODE_SRC="$T/Xcode.xip" LOOP_IMAGE="$IMG" STUB_IMAGE_PRESENT=1 LOOP_VOLUME=none -- "$T/proj/build-in-docker.sh"
+check "LOOP_VOLUME=none: no volume (the image's home folder is used in place), and said so" eval '[ "$rc" = 0 ] && grep "^DOCKER: run" "$T/stub.log" | grep -qE " $IMG\$" &&
+  ! grep "^DOCKER: run" "$T/stub.log" | grep -qF ":/home/builder" && has "$T/novolume.out" "no volume: LOOP_VOLUME=none"'
 : >"$T/stub.log"
 run pull XCODE_SRC="$T/Xcode.xip" LOOP_IMAGE="$IMG" -- "$T/proj/build-in-docker.sh"
 check "LOOP_IMAGE not here yet: pulled, not built" eval '[ "$rc" = 0 ] && grep -qF "DOCKER: pull -q $IMG" "$T/stub.log" && ! grep -q "^DOCKER: build" "$T/stub.log"'

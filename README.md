@@ -73,7 +73,7 @@ Logs: `~/loop-linux-build/out/container.log` and `out/build.log`. More: [docs/TR
 - [Reference](docs/REFERENCE.md): settings, scripts, files
 - [How it works](docs/HOW-IT-WORKS.md): safety note, tests, what is verified
 - [Troubleshooting](docs/TROUBLESHOOTING.md) and [known build risks](docs/BLOCKERS.md)
-- [Pinned versions](docs/VERSIONS.md), [download safety](docs/PROVENANCE.md), [signing design](docs/SIGNING-DESIGN.md)
+- [Pinned versions](docs/VERSIONS.md) (and [their mirror](docs/VERSIONS.md#the-mirror), used if an upstream download fails), [download safety](docs/PROVENANCE.md), [signing design](docs/SIGNING-DESIGN.md)
 
 ## Apple's terms and licenses
 

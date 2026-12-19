@@ -13,7 +13,8 @@
 #   ACCEPT_APPLE_TERMS=1    you accept Apple's Xcode and Apple SDKs Agreement (required; read it first, see below)
 #   XCODE_VERSION           default 27.0, the Xcode that matches the default iOS runtime (RUNTIME_BUILD 24A434)
 #   XCODE_DIR               where Xcode_<version>.xip goes (default ~/xcode, where the build scripts look)
-#   SIM                     the simulator tool to use (default: downloaded to SIM_DIR, ~/sim, as setup-linux.sh does)
+#   SIM                     the simulator tool to use (default: downloaded to SIM_DIR, ~/sim, as setup-linux.sh does;
+#                           LOOP_LINUX_MIRROR as there)
 #   LOOP_IMAGE              --docker: a prebuilt image of this project to use instead of building loop-linux-build
 # The password goes to x86Sim in a 0600 temporary file, removed at exit; it is never on a command line or printed.
 # Exits non-zero, with what to do, when the sign-in or the download fails.
@@ -135,7 +136,7 @@ if [ "$DOCKER" = 1 ]; then
     --mount "type=bind,src=$TMP,dst=/run/get-xcode,readonly" \
     -e HOME=/tmp/home -e XCODE_DIR=/xcode -e APPLE_ID_PASSWORD_FILE=/run/get-xcode/password \
     -e APPLE_2FA_CODE_FILE="${code:+/run/get-xcode/code}" \
-    -e APPLE_ID -e XCODE_VERSION -e ACCEPT_APPLE_TERMS -e SIM_VER -e SIM_SHA256 \
+    -e APPLE_ID -e XCODE_VERSION -e ACCEPT_APPLE_TERMS -e SIM_VER -e SIM_SHA256 -e LOOP_LINUX_MIRROR \
     "$IMAGE" ./get-xcode.sh || status=$?
   CONTAINER=""
   [ "$status" = 0 ] || exit "$status"   # the container said what went wrong

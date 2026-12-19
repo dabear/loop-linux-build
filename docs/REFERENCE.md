@@ -18,6 +18,8 @@ The old names `LOOP_REPO` (now `LOOP_WORKSPACE`) and `LOOP_REF` (now `LOOP_BRANC
 | `NATIVE` | `0` | get.sh: `1` sets up on the computer itself even when Docker is installed |
 | `LOOP_LINUX_BUILD_REF` | the latest release tag (main if none) | get.sh: the version of these scripts: a tag, a branch or a commit |
 | `LOOP_IMAGE` | (none: built here) | build-in-docker, get-xcode `--docker`: a prebuilt image of this project to use instead of building one |
+| `LOOP_VOLUME` | `loop-linux-home` | build-in-docker: the Docker volume for the container's home folder; `none`: no volume, nothing kept between runs (GitHub Actions) |
+| `LOOP_LINUX_MIRROR` | this project's mirror release | setup, get-xcode: where the simulator tool and Swift come from when their upstream download fails; `off`: nowhere ([the mirror](VERSIONS.md#the-mirror)) |
 | `LOOP_TESTS`, `SKIP_LOOP_TESTS` | `0`, `0` | setup and build: `1` runs Loop's unit tests in a simulated iPhone; `SKIP_LOOP_TESTS=1` never runs them ([Loop's unit tests](HOW-IT-WORKS.md#loops-unit-tests-optional)) |
 | `LOOP_TEST_TARGETS` | `LoopTests LoopKitTests` | build: the test targets to run |
 | `CI_RUN_URL` | the GitHub Actions run, if any | build: the CI run link recorded in the app's build details |
@@ -55,12 +57,14 @@ Safe to run again: it skips what is already done.
 2. Installs system packages with `dnf` or `apt-get`: OpenSSL 3, Vulkan (with Mesa's CPU renderer), compilers, and the
    libraries swift.org's Swift and the simulator tool need. `apt` is told to use IPv4, since on some networks IPv6 to
    Ubuntu's archive is many times slower.
-3. Downloads the simulator tool's AppImage from its GitHub release, **checks its SHA-256** against the release's
-   `SHA256SUMS` (and, for the default arm64 release, against a hash pinned in the script), and unpacks it to `~/sim`.
+3. Downloads the simulator tool's AppImage from its GitHub release (or, if that download fails, from
+   [the mirror](VERSIONS.md#the-mirror)), **checks its SHA-256** against the hash pinned in `fetch-sim.sh` (and, from
+   the release, against its `SHA256SUMS`), and unpacks it to `~/sim`.
 4. Installs `tools/plutil` to `~/.local/bin` and `tools/PlistBuddy` to `/usr/libexec/PlistBuddy`, where Loop's build
    scripts call them.
 5. Downloads the iOS simulator runtime (default iOS 27.0, build `24A434`) from Apple's public catalogue.
-6. On arm64: installs swift.org's **aarch64** Swift (otherwise the simulator tool would fetch the x86-64 one).
+6. Installs swift.org's Swift for this system, pinned with its SHA-256 (`fetch-swift.sh`; the mirror if swift.org
+   fails), so the simulator tool does not fetch an unchecked one (on arm64, the x86-64 one).
 7. Runs the simulator tool's own setup: xtool (built from source), rcodesign, ipsw, pymobiledevice3, then extracts the
    iOS SDK from your Xcode and registers it with Swift.
 8. Prints a health check.
@@ -93,7 +97,10 @@ steps 3, 5 and 6 are replaced by a Release build for real iPhones and `sign-loop
 | `safety.sh` | The safety note, `SAFETY-NOTICE.txt`, the CI run link, and the check for signing files in this folder |
 | `find-xcode.sh` | Finds Xcode (or copies it from a Mac) and checks CPU, memory and disk, for `build-in-docker.sh` and `run-on-linux.sh` |
 | `get-xcode.sh` | One-off, run by you: downloads `Xcode.xip` from Apple with your Apple ID into `~/xcode` (natively or `--docker`) |
-| `fetch-sim.sh` | Downloads, checks and unpacks the simulator tool; used by `setup-linux.sh` and `get-xcode.sh` |
+| `fetch-sim.sh` | Downloads, checks and unpacks the simulator tool; used by `setup-linux.sh`, `get-xcode.sh` and `prepare-tools.sh` |
+| `fetch-swift.sh` | Downloads, checks and unpacks swift.org's Swift; used by `setup-linux.sh` and `prepare-tools.sh` |
+| `pinned-download.sh` | A download checked against its pinned SHA-256, from upstream or else [the mirror](VERSIONS.md#the-mirror); used by the two above |
+| `Dockerfile.tools`, `prepare-tools.sh` | GitHub Actions: the tools image, the base image with Swift, the simulator tool and x86Sim's dev tools installed ([The Docker images](GITHUB-ACTIONS.md#the-docker-images)) |
 | `run-on-linux.sh` | On Linux: finds Xcode, then runs `setup-linux.sh` and `build-loop.sh`, unattended |
 | `setup-linux.sh` | Prepares a Linux machine: packages, the simulator tool, the iOS runtime, Swift, the iOS SDK |
 | `loop-fixes.sh` | Applies small, listed Linux-compatibility fixes to Loop's cloned source (today: one), and the hook that records the build details |
@@ -113,7 +120,9 @@ steps 3, 5 and 6 are replaced by a Release build for real iPhones and `sign-loop
 | `.github/scripts/match-signing.sh` | GitHub Actions: checks the Loop browser-build secrets, fetches the certificate and profiles with fastlane match (read-only) into `SIGNING_DIR` |
 | `.github/match/Fastfile` | The one fastlane lane `match-signing.sh` runs: LoopWorkspace's `match` call, read-only |
 | `.github/workflows/` | **1 · Get Xcode (one time)** and **2 · Build Loop** ([docs/GITHUB-ACTIONS.md](GITHUB-ACTIONS.md)) |
-| `.github/scripts/loop-image.sh` | GitHub Actions: the Docker image in GitHub Container Registry, tagged by a hash of the Dockerfile and the scripts |
+| `.github/scripts/loop-image.sh` | GitHub Actions: the Docker images (base and tools) in GitHub Container Registry, tagged by a hash of what goes into them |
+| `.github/scripts/no-apple-software.sh` | GitHub Actions: checks every path in an image for Apple software before it is pushed |
+| `tests/downloads-flow.sh` | Tests the pinned downloads and the mirror fallback, the Apple-software check and the tools image's tag and push logic, with stand-ins for `curl` and `docker` |
 | `.github/scripts/xcode-app.sh` | GitHub Actions: Xcode.app from GitHub's macOS runner: the table of pinned builds, the build and signature checks, packing it for the cache and unpacking it on Linux |
 | `tests/xcode-app-flow.sh` | Tests `xcode-app.sh` with a fake Xcode.app and stand-ins for `spctl` and `codesign` |
 | `docs/` | The documentation pages: [index](../README.md#more-documentation) |

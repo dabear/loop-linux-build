@@ -103,7 +103,7 @@ Actions cache. If the cache already has that version, it does nothing; it never 
      Without it the workflow stops and downloads nothing.
 4. When it is done, run **2 · Build Loop** with the same `xcode_version`.
 
-**The very first run** also builds this project's Docker image (about 13 minutes, see [The Docker image](#the-docker-image))
+**The very first run** also builds this project's Docker image (about 13 minutes, see [The Docker images](#the-docker-images))
 before it signs in, and a code may not last that long. If the sign-in then fails, make a new code and run it again:
 the image is ready by then, and the sign-in starts within a few minutes. The run warns you when this applies.
 
@@ -141,7 +141,8 @@ Three jobs, one after the other:
 1. **Check Xcode and the inputs** (seconds): is `xcode-app-<xcode_version>-<build>` or `xcode-xip-<xcode_version>`
    in the cache? If neither, and there is no `XCODE_XIP_URL` secret, it stops right here with an error that says to
    run 1 · Get Xcode again. For a device build: the opt-in, and with the browser-build secrets that all six are set.
-2. **Docker image** (seconds, or about 13 minutes when it changed): see [The Docker image](#the-docker-image).
+2. **Docker images** (seconds, or about 13 minutes for the base image and 25 for the tools image after a change):
+   see [The Docker images](#the-docker-images).
 3. **Build Loop**:
    1. For a device build with the browser-build secrets: installs fastlane and fetches the signing files with fastlane
       match, read-only ([below](#using-your-existing-loop-browser-build-secrets)).
@@ -152,8 +153,9 @@ Three jobs, one after the other:
       - Xcode.xip from Apple: checks its SHA-256 against the one 1 · Get Xcode recorded right after x86Sim checked
         Apple's signature (an entry made before this check existed has none and is used as it is).
       - Without a cache entry it downloads Xcode.xip from `XCODE_XIP_URL`.
-   4. Pulls the Docker image and runs `build-in-docker.sh` with it (`LOOP_IMAGE`), `BUILD_ONLY=1`, your `branch` and
-      `loop_workspace`.
+   4. Pulls the tools image (the base image if there is no tools image) and runs `build-in-docker.sh` with it
+      (`LOOP_IMAGE`, `LOOP_VOLUME=none`), `BUILD_ONLY=1`, your `branch` and `loop_workspace`. In the tools image the
+      setup only adds the iOS SDK from Xcode; then Loop is built.
    5. For a device build: deletes the signing files (also after a failure), shows what was signed, and deletes
       `Loop.ipa` unless the repository is private and `keep_ipa` is ticked ([Signed builds](#signed-builds-for-a-real-iphone)).
    6. Writes a **summary** on the run's page: what was built (LoopWorkspace, branch, commit), Xcode version, Docker
@@ -173,21 +175,50 @@ using an entry) and read the repository (`contents: read`, for the table of Xcod
 push packages (`packages: write`); the build job may read the repository and pull the image (`contents: read`,
 `packages: read`). 1 · Get Xcode's jobs may only read the repository (`contents: read`).
 
-## The Docker image
+## The Docker images
 
-Building the image from Ubuntu's pinned package snapshot takes about 13 minutes, so it is built once and kept in this
-repository's **GitHub Container Registry**: `ghcr.io/<owner>/loop-linux-build:<tag>`, where the tag is a hash of the
-`Dockerfile` and the files it copies (the scripts `*.sh` and `tools/`; `.github/scripts/loop-image.sh tag` prints it).
-The image job pushes it only when no image with that tag exists, that is after a change to one of those files; all
-other runs, of both workflows, pull it. Old tags are not deleted automatically: remove them under your profile's or
-organization's **Packages** if you like.
+Two images, both in this repository's **GitHub Container Registry**, in the package `loop-linux-build`:
 
-The image holds Ubuntu's packages and this project's scripts: no Apple software and no secrets (Xcode is mounted at run
-time). Its visibility follows GitHub's rules for packages (a package published from a workflow is linked to the
-repository). **Keep it public**: public packages cost nothing, while a private one counts against your account's
-storage (the image is 2 to 3 GB). Check with `docker pull ghcr.io/<owner>/loop-linux-build:<tag>` while logged
-out, or under the package's settings. On your own computer
-nothing changes: `build-in-docker.sh` builds the image itself unless you set `LOOP_IMAGE`.
+| Image | What is in it | Tag | Build time |
+|---|---|---|---|
+| base | Ubuntu's packages (from the pinned snapshot) and this project's scripts (`Dockerfile`) | `ghcr.io/<owner>/loop-linux-build:<tag>`, a hash of the `Dockerfile` and the files it copies (the scripts `*.sh` and `tools/`) | about 13 minutes |
+| tools | the base image, plus what the setup installs that needs no Xcode, installed by `prepare-tools.sh` as the `builder` user (`Dockerfile.tools`): Swift from the pinned swift.org archive (SHA-256 checked), the simulator tool's pinned AppImage (checked, unpacked), and the steps of x86Sim's `x86sim dev setup` before its iOS SDK step: x86Sim's Swift compiler changes, xtool (built from source), rcodesign, ipsw, pymobiledevice3, then Swift Build and CocoaPods | `…:tools-<tag>`, a hash of the base image's tag and `Dockerfile.tools` | about 25 minutes (not measured yet) |
+
+`.github/scripts/loop-image.sh tag` and `tools-tag` print the tags. The image job builds and pushes an image only when
+no image with its tag exists, that is after a change to one of its files; all other runs pull it. Old tags are not
+deleted automatically: remove them under your profile's or organization's **Packages** if you like.
+
+**What the tools image saves.** In the base image every run first spends about 20 minutes on setup: downloading Swift
+(1.1 GB), unpacking the simulator tool, and x86Sim's `dev setup` building xtool and installing its other tools. In the
+tools image all of that is done, and `setup-linux.sh` skips it: a run only adds the iOS SDK from Xcode (x86Sim's
+`dev setup sdk`, which needs Xcode and so cannot be in an image) and builds Loop. The build job runs it with
+`LOOP_VOLUME=none` (no Docker volume), so the tools are used where they are in the image rather than copied into a new
+volume (about 6 GB less on the runner's disk). If the tools image does not build, the image job says so in a warning
+and the run uses the base image, as before. To skip the tools image altogether, set the repository variable
+`LOOP_TOOLS_IMAGE` to `off`. These times are estimates; they have not been measured on GitHub's runners yet.
+
+**No Apple software in either image.** Xcode is only ever mounted at run time, read-only. Before an image is pushed,
+`.github/scripts/no-apple-software.sh` lists every path in it (`docker export`; nothing in the image is run) and stops
+the job if it finds Xcode, `Xcode.xip`, an iOS SDK or simulator runtime, or anything x86Sim makes from them (its Darwin
+SDK and the cache of it, Apple's simulator parts, Xcode's device models). Nothing is pushed then. No secrets either.
+
+**Keep the package public.** Its visibility follows GitHub's rules for packages (a package published from a workflow is
+linked to the repository; a new one may start private). Public packages cost nothing, while a private one counts
+against your account's storage (the base image is 2 to 3 GB, the tools image several GB more). The image job checks
+after every run whether both images can be pulled without logging in, and warns if not ("cannot be pulled without
+logging in"). To check yourself, while logged out of `ghcr.io` (`docker logout ghcr.io`):
+
+```sh
+docker manifest inspect ghcr.io/<owner>/loop-linux-build:<tag>          # the base image
+docker manifest inspect ghcr.io/<owner>/loop-linux-build:tools-<tag>    # the tools image
+```
+
+Both must print the manifest, not "unauthorized". To make it public: your profile's (or organization's) **Packages** >
+`loop-linux-build` > **Package settings** > **Danger Zone** > **Change visibility** > **Public**. One setting covers
+both images (they are one package).
+
+On your own computer nothing changes: `build-in-docker.sh` builds the base image itself unless you set `LOOP_IMAGE`,
+and keeps the home folder in the volume `loop-linux-home` unless you set `LOOP_VOLUME`.
 
 ## Or: your own URL
 
@@ -383,9 +414,10 @@ first in a private repository, and read the log of the match step.
 ## Time and cost
 
 - Expect roughly 1 to 3 hours per build: about 10 to 20 minutes for cleanup, Xcode and the image, the rest for setup
-  and the build. This is an estimate; it has not been measured on GitHub's runners.
-- The image job: under a minute when the image exists, about 13 minutes when it is built (after a change to the
-  Dockerfile or the scripts).
+  and the build. With the tools image the setup is about 20 minutes shorter (no Swift download, no xtool build). These
+  are estimates; they have not been measured on GitHub's runners.
+- The image job: under a minute when both images exist; after a change to the Dockerfile or the scripts, about 13
+  minutes for the base image plus about 25 for the tools image (once; every later run saves its 20 minutes).
 - 1 · Get Xcode from GitHub's macOS runner: once, on a macOS runner (checks, packing and saving about 10 GB of
   Xcode.app; not measured yet). With an Apple ID: no Docker image; it signs in to Apple within a couple of minutes of
   the start (so a fresh verification code is still valid), then downloads Xcode.xip (about 3.5 GB).
@@ -395,14 +427,15 @@ first in a private repository, and read the log of the match step.
   towards your packages storage.
 - Larger runners are paid in every repository. You only need one if the standard runner runs out of disk or time.
 
-## Caching: only Xcode (and the image)
+## Caching: only Xcode (and the images)
 
 The build downloads about 30 GB (toolchain, SDK parts, dependencies). GitHub's cache holds at most 10 GB per
 repository and removes old entries, so that would not fit, and saving and restoring tens of gigabytes would take about
 as long as downloading it again. A wrong or stale cache could also break the build quietly. So every build starts
 clean, except for Xcode from the cache entry 1 · Get Xcode made (a fixed version and build, whose Apple signature was
-checked when it was saved; Build Loop checks the SHA-256 recorded then, at every restore) and the Docker image from
-GitHub Container Registry (tagged by the hash of what is in it).
+checked when it was saved; Build Loop checks the SHA-256 recorded then, at every restore) and the Docker images from
+GitHub Container Registry (tagged by the hash of what goes into them; the tools image holds the pinned Swift and
+simulator tool, and x86Sim's tools at the versions x86Sim pins).
 
 ## If it fails
 
@@ -419,6 +452,12 @@ GitHub Container Registry (tagged by the hash of what is in it).
 - The image job fails to push ("denied", "permission"): a package `loop-linux-build` that already existed under your
   account (made some other way) must give this repository write access, in the package's settings under
   **Manage Actions access**; or delete that package and run again.
+- "The tools image did not build" (a warning in the image job): the run goes on with the base image, about 20 minutes
+  slower. Read the image job's log; until it is fixed, the repository variable `LOOP_TOOLS_IMAGE` = `off` skips the
+  attempt.
+- "Apple software found" in the image job: a change put Xcode or a file made from it into an image. Nothing was
+  pushed; undo that change.
+- "cannot be pulled without logging in": the package is private; make it public ([The Docker images](#the-docker-images)).
 - "No space left on device": the runner is too small; use a larger runner (or leave `loop_tests` off).
 - Download error with `XCODE_XIP_URL`: the URL has expired or is wrong; make a new one and update the secret.
 - Device build, "The secret … is not set": add that secret with the value from your LoopWorkspace browser build
