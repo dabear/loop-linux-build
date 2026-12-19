@@ -15,8 +15,8 @@ name: 2 · Build Loop
 #   image      this project's Docker images in GitHub Container Registry: the base image
 #              ghcr.io/<owner>/loop-linux-build:<hash of the Dockerfile and the scripts it copies>, and the tools image
 #              ...:tools-<hash of that and Dockerfile.tools> (Swift, the simulator tool and x86Sim's dev tools already
-#              installed, which saves each build about 20 minutes). Each is built, checked for Apple software and pushed
-#              only when its hash is new (about 13 and 25 minutes), otherwise left as it is. The only job with
+#              installed, which saves each build about 6 minutes). Each is built, checked for Apple software and pushed
+#              only when its hash is new (about 13 and 20 minutes), otherwise left as it is. The only job with
 #              packages: write
 #   build      restores Xcode, pulls the tools image (the base image if the tools image did not build), builds Loop,
 #              writes the run summary, uploads the results (also the logs of a failed run)

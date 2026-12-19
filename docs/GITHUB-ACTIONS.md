@@ -188,7 +188,7 @@ Two images, both in this repository's **GitHub Container Registry**, in the pack
 no image with its tag exists, that is after a change to one of its files; all other runs pull it. Old tags are not
 deleted automatically: remove them under your profile's or organization's **Packages** if you like.
 
-**What the tools image saves.** In the base image every run first spends about 20 minutes on setup: downloading Swift
+**What the tools image saves.** In the base image every run first spends time on setup (about 6 minutes on GitHub's runners): downloading Swift
 (1.1 GB), unpacking the simulator tool, and x86Sim's `dev setup` building xtool and installing its other tools. In the
 tools image all of that is done, and `setup-linux.sh` skips it: a run only adds the iOS SDK from Xcode (x86Sim's
 `dev setup sdk`, which needs Xcode and so cannot be in an image) and builds Loop. The build job runs it with
@@ -413,11 +413,10 @@ first in a private repository, and read the log of the match step.
 
 ## Time and cost
 
-- Expect roughly 1 to 3 hours per build: about 10 to 20 minutes for cleanup, Xcode and the image, the rest for setup
-  and the build. With the tools image the setup is about 20 minutes shorter (no Swift download, no xtool build). These
-  are estimates; they have not been measured on GitHub's runners.
+- Measured on GitHub's standard Linux runner (Dec 2026): the build job takes about 24 minutes with the base image and
+  about 18 with the tools image (no Swift download, no xtool build); Loop itself compiles in about 6 minutes of that.
 - The image job: under a minute when both images exist; after a change to the Dockerfile or the scripts, about 13
-  minutes for the base image plus about 25 for the tools image (once; every later run saves its 20 minutes).
+  minutes for the base image plus about 20 for the tools image (once; every later run saves its 6 minutes).
 - 1 · Get Xcode from GitHub's macOS runner: once, on a macOS runner (checks, packing and saving about 10 GB of
   Xcode.app; not measured yet). With an Apple ID: no Docker image; it signs in to Apple within a couple of minutes of
   the start (so a fresh verification code is still valid), then downloads Xcode.xip (about 3.5 GB).
@@ -452,7 +451,7 @@ simulator tool, and x86Sim's tools at the versions x86Sim pins).
 - The image job fails to push ("denied", "permission"): a package `loop-linux-build` that already existed under your
   account (made some other way) must give this repository write access, in the package's settings under
   **Manage Actions access**; or delete that package and run again.
-- "The tools image did not build" (a warning in the image job): the run goes on with the base image, about 20 minutes
+- "The tools image did not build" (a warning in the image job): the run goes on with the base image, about 6 minutes
   slower. Read the image job's log; until it is fixed, the repository variable `LOOP_TOOLS_IMAGE` = `off` skips the
   attempt.
 - "Apple software found" in the image job: a change put Xcode or a file made from it into an image. Nothing was
